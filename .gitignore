@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Datasets (too big / personal recordings) — keep only the README
+data/*
+!data/README.md
+raw/*
+!raw/README.md
+
+# Training logs
+logs/
+pip_install.log

@@ -1,0 +1,17 @@
+{
+  "hello":     {"en": "Hello",     "ml": "നമസ്കാരം"},
+  "thank_you": {"en": "Thank you", "ml": "നന്ദി"},
+  "yes":       {"en": "Yes",       "ml": "അതെ"},
+  "no":        {"en": "No",        "ml": "ഇല്ല"},
+  "please":    {"en": "Please",    "ml": "ദയവായി"},
+  "sorry":     {"en": "Sorry",     "ml": "ക്ഷമിക്കണം"},
+  "help":      {"en": "Help",      "ml": "സഹായം"},
+  "water":     {"en": "Water",     "ml": "വെള്ളം"},
+  "food":      {"en": "Food",      "ml": "ഭക്ഷണം"},
+  "doctor":    {"en": "Doctor",    "ml": "ഡോക്ടർ"},
+  "good":      {"en": "Good",      "ml": "നല്ലത്"},
+  "name":      {"en": "Name",      "ml": "പേര്"},
+  "family":    {"en": "Family",    "ml": "കുടുംബം"},
+  "where":     {"en": "Where",     "ml": "എവിടെ"},
+  "nothing":   {"en": "",          "ml": ""}
+}

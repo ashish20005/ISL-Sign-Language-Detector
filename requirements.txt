@@ -1,0 +1,13 @@
+# Python 3.12 (3.11 also works). Install with:
+#   .venv\Scripts\python -m pip install -r requirements.txt
+#
+# opencv-contrib-python provides cv2 and is what MediaPipe depends on.
+# Do NOT also install opencv-python: both write the same cv2 folder.
+mediapipe==0.10.21
+tensorflow==2.18.0
+numpy==1.26.4               # MediaPipe 0.10.21 needs numpy < 2
+opencv-contrib-python==4.11.0.86   # last OpenCV release that supports numpy < 2
+Pillow==13.0.0
+scikit-learn==1.9.1
+matplotlib==3.11.2
+pytest==9.1.1
