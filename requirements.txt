@@ -5,6 +5,7 @@
 # Do NOT also install opencv-python: both write the same cv2 folder.
 mediapipe==0.10.21
 tensorflow==2.18.0
+keras==3.15.1               # tested with TF 2.18 (LSTM builds and predicts)
 numpy==1.26.4               # MediaPipe 0.10.21 needs numpy < 2
 opencv-contrib-python==4.11.0.86   # last OpenCV release that supports numpy < 2
 Pillow==13.0.0
