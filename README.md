@@ -37,6 +37,7 @@ Run these from this folder.
 
 **1. Check the set-up**
 ```
+.venv\Scripts\python src\app.py --demo    # preview the app UI (no model needed; keys 1-5 add words)
 .venv\Scripts\python src\render.py        # writes reports/render_test.png: check the Malayalam
 .venv\Scripts\python src\landmarks.py     # webcam: hand skeletons + FPS, press q to quit
 ```

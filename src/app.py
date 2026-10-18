@@ -173,7 +173,7 @@ class FpsCounter:
 # The live app
 # ======================================================================
 
-def draw_ui(frame, current, confidence, sentence, fps, paused, window_fill):
+def draw_ui(frame, current, confidence, sentence, fps, paused, window_fill, demo=False):
     """
     Draw everything on top of the camera image.
 
@@ -185,6 +185,7 @@ def draw_ui(frame, current, confidence, sentence, fps, paused, window_fill):
         fps: float.
         paused: bool.
         window_fill: how many of the 30 frames are collected so far (int).
+        demo: True in --demo mode (shows a "no model" status).
     Returns:
         new BGR image.
     """
@@ -200,6 +201,8 @@ def draw_ui(frame, current, confidence, sentence, fps, paused, window_fill):
 
     if paused:
         status = "PAUSED (space to resume)"
+    elif demo:
+        status = "DEMO - no model (keys 1-5 add words)"
     elif window_fill < config.SEQ_LEN:
         status = f"Collecting frames {window_fill}/{config.SEQ_LEN}"
     elif current is None or current == config.IDLE_LABEL:
@@ -225,7 +228,14 @@ def parse_args(argv=None):
     p.add_argument("--threshold", type=float, default=config.CONFIDENCE_THRESHOLD)
     p.add_argument("--stable", type=int, default=config.STABLE_PREDICTIONS)
     p.add_argument("--models-dir", type=Path, default=config.MODELS_DIR)
+    p.add_argument("--demo", action="store_true",
+                   help="preview the UI without a trained model (no recognition; "
+                        "keys 1-5 add sample words)")
     return p.parse_args(argv)
+
+
+# Words the demo mode can add with keys 1-5, to preview the subtitles
+DEMO_WORDS = ["hello", "thank_you", "water", "help", "doctor"]
 
 
 def run(args):
@@ -242,12 +252,17 @@ def run(args):
     from src.speech import Speaker
     from src.translator import Translator
 
-    model_path = args.models_dir / config.MODEL_PATH.name
-    if not model_path.exists():
-        sys.exit(f"No trained model at {model_path}. Run src/train.py first.")
-    model = keras.models.load_model(model_path)
-    labels = json.loads((args.models_dir / config.LABELS_PATH.name).read_text(encoding="utf-8"))
     translator = Translator()
+    if args.demo:
+        # UI preview: no model, so no recognition
+        model, labels = None, config.SIGNS
+    else:
+        model_path = args.models_dir / config.MODEL_PATH.name
+        if not model_path.exists():
+            sys.exit(f"No trained model at {model_path}. Run src/train.py first, "
+                     "or use --demo to preview the UI.")
+        model = keras.models.load_model(model_path)
+        labels = json.loads((args.models_dir / config.LABELS_PATH.name).read_text(encoding="utf-8"))
     translator.check_labels(labels)
 
     smoother = PredictionSmoother(labels, threshold=args.threshold, stable=args.stable)
@@ -269,6 +284,11 @@ def run(args):
     print("Running. Keys: q quit | c clear | space pause | s screenshot | t speak")
     if not speaker.enabled:
         print("(Text-to-speech unavailable on this computer; 't' does nothing.)")
+    if args.demo:
+        print("DEMO MODE: no recognition. Press 1-5 to add sample words:",
+              ", ".join(f"{i + 1}={w}" for i, w in enumerate(DEMO_WORDS)))
+        for word in DEMO_WORDS[:2]:                    # start with a sample sentence
+            sentence.add(*translator.translate(word))
     with LandmarkExtractor() as extractor:
         while True:
             ok, frame = cap.read()
@@ -283,7 +303,8 @@ def run(args):
                 window.append(features)
                 frame_no += 1
                 # Predict when the window is full (every PREDICT_EVERY frames to save CPU)
-                if len(window) == config.SEQ_LEN and frame_no % config.PREDICT_EVERY == 0:
+                if (model is not None and len(window) == config.SEQ_LEN
+                        and frame_no % config.PREDICT_EVERY == 0):
                     batch = np.array(window, dtype=np.float32)[np.newaxis]
                     # predict_on_batch is ~4 ms; calling model(batch) directly
                     # runs the LSTM step by step in Python and takes ~200 ms
@@ -293,7 +314,7 @@ def run(args):
                         sentence.add(*translator.translate(accepted))
 
             frame = draw_ui(frame, current, confidence, sentence.lines(),
-                            fps.tick(), paused, len(window))
+                            fps.tick(), paused, len(window), demo=args.demo)
             cv2.imshow("ISL Translator (q quit, c clear, space pause, s screenshot, t speak)", frame)
 
             key = cv2.waitKey(1) & 0xFF
@@ -312,6 +333,8 @@ def run(args):
                 print(f"Saved {path}")
             elif key == ord("t"):
                 speaker.say(*sentence.lines())
+            elif args.demo and ord("1") <= key < ord("1") + len(DEMO_WORDS):
+                sentence.add(*translator.translate(DEMO_WORDS[key - ord("1")]))
 
     speaker.stop()
     cap.release()

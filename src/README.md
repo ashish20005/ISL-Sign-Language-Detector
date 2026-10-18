@@ -174,6 +174,8 @@ Malayalam also needs **text shaping**: letters combine into conjuncts (ന + ്
 ## `app.py` (the live translator)
 On every frame it captures and mirrors the image, extracts landmarks and adds them to a **sliding window** of the last 30 frames. Once the window is full, the LSTM predicts every 2nd frame, which saves CPU. The **smoother** decides whether a sign is accepted, the translator gives both languages, and the screen shows the feed, the skeleton, the current sign with its confidence, the FPS, and two subtitle lines. Keys: `q` quit, `c` clear the sentence, `space` pause, `s` screenshot (saved to `reports/screenshots/`), `t` speak the sentence aloud. On quit it saves the average FPS to `reports/app_fps.json` for the report.
 
+**Demo mode** (`--demo`): previews the full UI (webcam, skeletons, FPS, bilingual subtitles) without a trained model. Nothing is recognised; keys `1`–`5` add the sample words hello, thank you, water, help and doctor, so you can see the subtitles, `c`, `t` and `s` working.
+
 **Smoothing rules** (why words don't flicker or repeat): a sign is accepted only if (1) its confidence is at least 0.8, (2) it won 5 predictions in a row, (3) it isn't `nothing`, and (4) it isn't the same as the last accepted word. Holding `nothing` (hands down) for a moment clears rule 4, so a word can be signed twice on purpose.
 
 | Function / class | What it does | Inputs | Output | Called by |
@@ -186,8 +188,9 @@ On every frame it captures and mirrors the image, extracts landmarks and adds th
 | `SentenceBuffer.lines()` | The two subtitle lines, showing only the last 7 words. | none | `(english_line, malayalam_line)` | `run`, tests |
 | `class FpsCounter(smoothing)` | Measures frames per second. | float | object | `run`, tests |
 | `FpsCounter.tick()` / `.average()` | Smoothed current FPS, and the overall average for the report. | none | float | `run`, tests |
-| `draw_ui(frame, current, confidence, sentence, fps, paused, window_fill)` | Draws the status bar and the subtitle bar. | BGR image, str, float, (str, str), float, bool, int | new BGR image | `run` |
-| `parse_args(argv)` | `--camera`, `--threshold`, `--stable`, `--models-dir`. | list or None | Namespace | `__main__` |
+| `draw_ui(frame, current, confidence, sentence, fps, paused, window_fill, demo)` | Draws the status bar and the subtitle bar. | BGR image, str, float, (str, str), float, bool, int, bool | new BGR image | `run` |
+| `parse_args(argv)` | `--camera`, `--threshold`, `--stable`, `--models-dir`, `--demo`. | list or None | Namespace | `__main__` |
+| `DEMO_WORDS` | The 5 sample words that keys 1–5 add in demo mode. | constant list | — | `run` |
 | `run(args)` | The main webcam loop described above. | Namespace | none | `__main__` |
 
 ---
