@@ -1,0 +1,230 @@
+"""
+Phase 4: measure how well the trained model works.
+
+Uses the SAME test set that train.py held back (models/split.json), so these
+are samples the model has never seen.
+
+Produces:
+    - overall accuracy, and separately for our recordings vs INCLUDE samples
+    - precision / recall / F1 for every sign
+        precision: when the model says "water", how often is it really water?
+        recall:    of all real "water" signs, how many did the model catch?
+        F1:        one number combining both (their harmonic mean)
+    - reports/confusion_matrix.png  (rows = true sign, columns = predicted)
+    - average inference time per sequence (model only)
+    - app FPS, if app.py has been run (it saves reports/app_fps.json)
+    - reports/metrics.md  summary to paste into the project report
+
+Run:  .venv\\Scripts\\python src\\evaluate.py
+"""
+
+import argparse
+import json
+import os
+import platform
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+
+import numpy as np  # noqa: E402
+
+sys.path.append(str(Path(__file__).resolve().parent.parent))
+import config  # noqa: E402
+from src.preprocess import load_files  # noqa: E402
+from src.train import accuracy_by_source  # noqa: E402
+
+
+def load_artifacts(models_dir, data_dir):
+    """
+    Load what train.py saved.
+
+    Args:
+        models_dir: folder with isl_lstm.keras, labels.json, split.json.
+        data_dir: folder the split paths are relative to.
+    Returns:
+        (model, labels, X_test, y_test, test_paths)
+    Raises:
+        SystemExit with a clear message if training hasn't been run.
+    """
+    import keras
+
+    models_dir, data_dir = Path(models_dir), Path(data_dir)
+    model_path = models_dir / config.MODEL_PATH.name
+    if not model_path.exists():
+        sys.exit(f"No model at {model_path}. Run src/train.py first.")
+    model = keras.models.load_model(model_path)
+    labels = json.loads((models_dir / config.LABELS_PATH.name).read_text(encoding="utf-8"))
+    split = json.loads((models_dir / config.SPLIT_PATH.name).read_text(encoding="utf-8"))
+    test_paths = [str(data_dir / p) for p in split["test"]]
+    X_test, y_test = load_files(test_paths, labels)
+    return model, labels, X_test, y_test, test_paths
+
+
+def measure_inference_ms(model, sample, repeats=100):
+    """
+    Average time for the model to classify ONE sequence, as the live app does.
+
+    Args:
+        model: trained keras model.
+        sample: (SEQ_LEN, NUM_FEATURES) array.
+        repeats: how many timed runs to average.
+    Returns:
+        float, milliseconds per sequence.
+    """
+    batch = sample[np.newaxis].astype(np.float32)
+    for _ in range(5):                       # warm-up (first calls are slower)
+        model.predict_on_batch(batch)
+    start = time.perf_counter()
+    for _ in range(repeats):
+        model.predict_on_batch(batch)        # same call the live app uses
+    return (time.perf_counter() - start) / repeats * 1000
+
+
+def save_confusion_matrix(cm, labels, path):
+    """
+    Draw the confusion matrix as a coloured grid with counts.
+
+    Args:
+        cm: (num_classes, num_classes) int array; cm[i, j] = true i predicted as j.
+        labels: list of label strings.
+        path: where to save the PNG.
+    Returns:
+        Path of the saved image.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    size = max(6, 0.55 * len(labels) + 2)
+    fig, ax = plt.subplots(figsize=(size, size))
+    ax.imshow(cm, cmap="Blues")
+    ax.set_xticks(range(len(labels)), labels, rotation=60, ha="right")
+    ax.set_yticks(range(len(labels)), labels)
+    ax.set_xlabel("Predicted sign")
+    ax.set_ylabel("True sign")
+    ax.set_title("Confusion matrix (test set)")
+    threshold = cm.max() / 2 if cm.max() else 0
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            if cm[i, j]:
+                ax.text(j, i, int(cm[i, j]), ha="center", va="center",
+                        color="white" if cm[i, j] > threshold else "black", fontsize=9)
+    fig.tight_layout()
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+    return path
+
+
+def build_report(scores, per_class, labels, inference_ms, app_fps, n_test):
+    """
+    Write the results as Markdown for the project report.
+
+    Args:
+        scores: dict from accuracy_by_source().
+        per_class: dict from sklearn classification_report(output_dict=True).
+        labels: list of label strings.
+        inference_ms: float from measure_inference_ms().
+        app_fps: dict loaded from reports/app_fps.json, or None.
+        n_test: number of test samples.
+    Returns:
+        Markdown text (str).
+    """
+    names = {"all": "All test samples", config.SOURCE_OWN: "Our recordings",
+             config.SOURCE_INCLUDE: "INCLUDE samples"}
+    lines = [
+        "# ISL Translator — Evaluation results",
+        "",
+        f"*Generated by `src/evaluate.py` on {date.today().isoformat()} "
+        f"({platform.processor() or platform.machine()}, CPU only).*",
+        "",
+        "## Accuracy on the held-out test set",
+        "",
+        "| Data | Accuracy | Samples |",
+        "|---|---|---|",
+    ]
+    for src, (acc, count) in scores.items():
+        lines.append(f"| {names.get(src, src)} | {acc * 100:.2f}% | {count} |")
+    lines += [
+        "",
+        "## Per-sign precision, recall and F1",
+        "",
+        "| Sign | Precision | Recall | F1 | Test samples |",
+        "|---|---|---|---|---|",
+    ]
+    for label in labels:
+        r = per_class[label]
+        lines.append(f"| {label} | {r['precision']:.2f} | {r['recall']:.2f} | "
+                     f"{r['f1-score']:.2f} | {int(r['support'])} |")
+    macro = per_class["macro avg"]
+    lines.append(f"| **macro average** | {macro['precision']:.2f} | {macro['recall']:.2f} | "
+                 f"{macro['f1-score']:.2f} | {n_test} |")
+    lines += [
+        "",
+        "## Speed",
+        "",
+        f"- Model inference: **{inference_ms:.1f} ms** per 30-frame sequence",
+    ]
+    if app_fps:
+        lines.append(f"- Live app: **{app_fps['average_fps']:.1f} FPS** average over "
+                     f"{app_fps['frames']} frames (whole pipeline: capture, landmarks, "
+                     f"recognition, display)")
+    else:
+        lines.append("- Live app FPS: run `src/app.py` once, quit with `q`, then re-run this script.")
+    lines += ["", "![Confusion matrix](confusion_matrix.png)", "",
+              "![Accuracy](accuracy.png) ![Loss](loss.png)", ""]
+    return "\n".join(lines)
+
+
+def parse_args(argv=None):
+    """Command-line options (folders can be changed for testing)."""
+    p = argparse.ArgumentParser(description="Evaluate the trained ISL model.")
+    p.add_argument("--data-dir", type=Path, default=config.DATA_DIR)
+    p.add_argument("--models-dir", type=Path, default=config.MODELS_DIR)
+    p.add_argument("--reports-dir", type=Path, default=config.REPORTS_DIR)
+    return p.parse_args(argv)
+
+
+def evaluate(args):
+    """
+    Run the whole evaluation and write the report files.
+
+    Args:
+        args: Namespace from parse_args().
+    Returns:
+        dict of accuracies from accuracy_by_source().
+    """
+    from sklearn.metrics import classification_report, confusion_matrix
+
+    model, labels, X_test, y_test, test_paths = load_artifacts(args.models_dir, args.data_dir)
+    y_pred = np.argmax(model.predict(X_test, verbose=0), axis=1)
+
+    scores = accuracy_by_source(y_test, y_pred, test_paths)
+    ids = list(range(len(labels)))
+    per_class = classification_report(y_test, y_pred, labels=ids, target_names=labels,
+                                      output_dict=True, zero_division=0)
+    cm = confusion_matrix(y_test, y_pred, labels=ids)
+    cm_path = save_confusion_matrix(cm, labels, Path(args.reports_dir) / "confusion_matrix.png")
+    inference_ms = measure_inference_ms(model, X_test[0])
+
+    fps_file = Path(args.reports_dir) / config.APP_FPS_PATH.name
+    app_fps = json.loads(fps_file.read_text()) if fps_file.exists() else None
+
+    report = build_report(scores, per_class, labels, inference_ms, app_fps, len(y_test))
+    report_path = Path(args.reports_dir) / "metrics.md"
+    report_path.write_text(report, encoding="utf-8")
+
+    print(classification_report(y_test, y_pred, labels=ids, target_names=labels, zero_division=0))
+    for src, (acc, count) in scores.items():
+        print(f"{src:8s} accuracy {acc * 100:6.2f}%  ({count} samples)")
+    print(f"Inference: {inference_ms:.1f} ms per sequence")
+    print(f"Saved {cm_path} and {report_path}")
+    return scores
+
+
+if __name__ == "__main__":
+    evaluate(parse_args())
