@@ -33,10 +33,17 @@ Python only, fully offline, normal webcam, CPU only, target >= 15 FPS.
 - Webcam steps are run by the user; ask them for the output.
 - Commit after each working phase. Never commit `data/` or `raw/`.
 
-## Phases
-1. Scaffold, config, landmarks, translator, Malayalam rendering, tests  <- done
-2. `collect_data.py` (guided recording)
-3. `preprocess.py` + `train.py`
-4. `evaluate.py` + `reports/metrics.md`
-5. `app.py` real-time app (smoothing logic unit-tested)
-6. `extract_from_videos.py` (INCLUDE import), separate own vs INCLUDE accuracy
+- Inference: use `model.predict_on_batch(x)` (~1-4 ms). Calling `model(x)` directly is
+  ~200-400 ms with Keras 3 + TF 2.18 on this CPU.
+- train/evaluate take `--data-dir/--models-dir/--reports-dir`; dry-run on synthetic data
+  in the scratchpad, never in the real `data/` / `models/`.
+
+## Phases (all code written; 71 tests pass)
+1. Scaffold, config, landmarks, translator, Malayalam rendering, tests  <- done, verified
+2. `collect_data.py` (guided recording)          <- code done; team must record
+3. `preprocess.py` + `train.py`                  <- done, verified end-to-end on synthetic data
+4. `evaluate.py` + `reports/metrics.md`          <- done, verified on synthetic data
+5. `app.py` real-time app (smoothing unit-tested) <- code done; needs a model + webcam run
+6. `extract_from_videos.py` (INCLUDE import)     <- code done; verified on a synthetic video
+Not yet verified by the user: live webcam (`src/landmarks.py`, `collect_data.py`, `app.py`).
+Optional later: offline TTS, ISL-CSLTR sentences.
