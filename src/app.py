@@ -10,6 +10,7 @@ Whole pipeline, every frame:
     Display   feed + hand skeleton + current sign + two subtitle lines (EN / ML)
 
 Keys:  q quit   c clear sentence   space pause/resume   s save screenshot
+       t speak the sentence aloud (offline, Windows voices; see src/speech.py)
 
 Run:  .venv\\Scripts\\python src\\app.py
 """
@@ -238,6 +239,7 @@ def run(args):
     import keras
 
     from src.landmarks import LandmarkExtractor
+    from src.speech import Speaker
     from src.translator import Translator
 
     model_path = args.models_dir / config.MODEL_PATH.name
@@ -251,6 +253,7 @@ def run(args):
     smoother = PredictionSmoother(labels, threshold=args.threshold, stable=args.stable)
     sentence = SentenceBuffer()
     fps = FpsCounter()
+    speaker = Speaker()
     window = deque(maxlen=config.SEQ_LEN)     # sliding window of the last 30 frames
     current, confidence = None, 0.0
     paused = False
@@ -263,7 +266,9 @@ def run(args):
         sys.exit("Could not open the webcam. Is another app using it?")
     config.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    print("Running. Keys: q quit | c clear | space pause | s screenshot")
+    print("Running. Keys: q quit | c clear | space pause | s screenshot | t speak")
+    if not speaker.enabled:
+        print("(Text-to-speech unavailable on this computer; 't' does nothing.)")
     with LandmarkExtractor() as extractor:
         while True:
             ok, frame = cap.read()
@@ -289,7 +294,7 @@ def run(args):
 
             frame = draw_ui(frame, current, confidence, sentence.lines(),
                             fps.tick(), paused, len(window))
-            cv2.imshow("ISL Translator (q quit, c clear, space pause, s screenshot)", frame)
+            cv2.imshow("ISL Translator (q quit, c clear, space pause, s screenshot, t speak)", frame)
 
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):
@@ -305,7 +310,10 @@ def run(args):
                 path = config.SCREENSHOTS_DIR / f"screenshot_{datetime.now():%Y%m%d_%H%M%S}.png"
                 cv2.imwrite(str(path), frame)
                 print(f"Saved {path}")
+            elif key == ord("t"):
+                speaker.say(*sentence.lines())
 
+    speaker.stop()
     cap.release()
     cv2.destroyAllWindows()
 

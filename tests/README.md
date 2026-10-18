@@ -8,7 +8,7 @@ From the `isl-translator/` folder:
 ```
 .venv\Scripts\python -m pytest -v
 ```
-(71 tests, about 20 seconds. `test_train.py` is the slowest because it loads TensorFlow.)
+(74 tests, about 20 seconds. `test_train.py` is the slowest because it loads TensorFlow.)
 
 ## Contents
 | File | One-line description |
@@ -22,6 +22,14 @@ From the `isl-translator/` folder:
 | `test_translator.py` | Sign lookups and error messages in `src/translator.py`. |
 | `test_render.py` | The font loads, text is drawn, and Malayalam conjuncts are shaped. |
 | `test_app.py` | Prediction smoothing, the sentence buffer and the FPS counter in `src/app.py`. |
+| `test_speech.py` | The speech command and the disabled/empty cases in `src/speech.py`, without making any sound. |
+
+## `test_speech.py`
+| Function | What it checks | Tests |
+|---|---|---|
+| `test_build_command_selects_language` | The voice language is in the command, and the text comes from stdin rather than being pasted into it. | `build_command` |
+| `test_disabled_speaker_does_nothing` | With no voices, `say` returns False. | `Speaker.say` |
+| `test_empty_sentence_is_not_spoken` | An empty sentence isn't spoken. | `Speaker.say` |
 
 ## `test_landmarks.py`
 | Function | What it checks | Tests |

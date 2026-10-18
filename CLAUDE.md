@@ -46,4 +46,6 @@ Python only, fully offline, normal webcam, CPU only, target >= 15 FPS.
 5. `app.py` real-time app (smoothing unit-tested) <- code done; needs a model + webcam run
 6. `extract_from_videos.py` (INCLUDE import)     <- code done; verified on a synthetic video
 Not yet verified by the user: live webcam (`src/landmarks.py`, `collect_data.py`, `app.py`).
-Optional later: offline TTS, ISL-CSLTR sentences.
+Extra: offline TTS in `src/speech.py` (Windows System.Speech via PowerShell; only English
+voices installed here, so Malayalam is spoken only if an ml-IN voice exists). 74 tests.
+Optional later: ISL-CSLTR sentence-level signing (stretch goal).

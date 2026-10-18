@@ -60,7 +60,7 @@ For `nothing`, rest your hands, scratch your head, move randomly, or step out of
 ```
 **5. Run the live translator**
 ```
-.venv\Scripts\python src\app.py           # q quit | c clear | space pause | s screenshot
+.venv\Scripts\python src\app.py           # q quit | c clear | space pause | s screenshot | t speak
 ```
 Then run `evaluate.py` again to add the live FPS to `reports/metrics.md`.
 
@@ -75,6 +75,7 @@ To add a new sign, add it to `SIGNS` in `config.py` and to `signs.json` (English
 | 4 | Evaluation + metrics report | done (tested on synthetic data) |
 | 5 | Real-time app with prediction smoothing | code done; needs a trained model + webcam |
 | 6 | Import INCLUDE dataset videos | code done; needs the downloaded videos |
+| extra | Offline text-to-speech (`t` key) | done (English; Malayalam if a Windows ml-IN voice is installed) |
 
 **Speed measured so far:** the model classifies one 30-frame sequence in about 1–4 ms on this laptop's CPU, so the frame rate depends mainly on the webcam and MediaPipe.
 

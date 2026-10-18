@@ -24,6 +24,7 @@ Tools: `collect_data.py` records samples, `extract_from_videos.py` imports datas
 | `translator.py` | Looks up the English and Malayalam text for a sign label in `signs.json`. |
 | `render.py` | Draws English and Malayalam text on OpenCV frames with Pillow, because OpenCV can't draw Malayalam. |
 | `app.py` | The real-time translator: webcam → sign → bilingual subtitles. |
+| `speech.py` | Optional offline text-to-speech of the sentence, using the voices built into Windows. |
 
 ## How to run (from the `isl-translator/` folder)
 ```
@@ -171,7 +172,7 @@ Malayalam also needs **text shaping**: letters combine into conjuncts (ന + ്
 ---
 
 ## `app.py` (the live translator)
-On every frame it captures and mirrors the image, extracts landmarks and adds them to a **sliding window** of the last 30 frames. Once the window is full, the LSTM predicts every 2nd frame, which saves CPU. The **smoother** decides whether a sign is accepted, the translator gives both languages, and the screen shows the feed, the skeleton, the current sign with its confidence, the FPS, and two subtitle lines. Keys: `q` quit, `c` clear the sentence, `space` pause, `s` screenshot (saved to `reports/screenshots/`). On quit it saves the average FPS to `reports/app_fps.json` for the report.
+On every frame it captures and mirrors the image, extracts landmarks and adds them to a **sliding window** of the last 30 frames. Once the window is full, the LSTM predicts every 2nd frame, which saves CPU. The **smoother** decides whether a sign is accepted, the translator gives both languages, and the screen shows the feed, the skeleton, the current sign with its confidence, the FPS, and two subtitle lines. Keys: `q` quit, `c` clear the sentence, `space` pause, `s` screenshot (saved to `reports/screenshots/`), `t` speak the sentence aloud. On quit it saves the average FPS to `reports/app_fps.json` for the report.
 
 **Smoothing rules** (why words don't flicker or repeat): a sign is accepted only if (1) its confidence is at least 0.8, (2) it won 5 predictions in a row, (3) it isn't `nothing`, and (4) it isn't the same as the last accepted word. Holding `nothing` (hands down) for a moment clears rule 4, so a word can be signed twice on purpose.
 
@@ -188,3 +189,20 @@ On every frame it captures and mirrors the image, extracts landmarks and adds th
 | `draw_ui(frame, current, confidence, sentence, fps, paused, window_fill)` | Draws the status bar and the subtitle bar. | BGR image, str, float, (str, str), float, bool, int | new BGR image | `run` |
 | `parse_args(argv)` | `--camera`, `--threshold`, `--stable`, `--models-dir`. | list or None | Namespace | `__main__` |
 | `run(args)` | The main webcam loop described above. | Namespace | none | `__main__` |
+
+---
+
+## `speech.py` (optional text-to-speech)
+It speaks the sentence with the speech engine built into Windows (System.Speech, the same voices as Narrator), called through PowerShell. It works offline and needs no extra packages. The text is passed through stdin as UTF-8, so quotes or Malayalam letters can't break the command. Speaking runs in a separate process, so the video never freezes. Windows normally only has English voices, so only English is spoken. If a Malayalam (`ml-IN`) voice is installed, Malayalam is spoken afterwards automatically. On other operating systems speech is simply turned off.
+
+| Function / class | What it does | Inputs | Output | Called by |
+|---|---|---|---|---|
+| `build_command(culture)` | The PowerShell command that speaks stdin text with a voice of that language. | str, e.g. `"en-US"` | list of str | `_start_chain`, tests |
+| `installed_cultures()` | Languages of the installed Windows voices. | none | set of str | `Speaker.__init__` |
+| `class Speaker` | Detects voices; `enabled` / `malayalam` say what is possible. | none | object | `app.run`, `__main__`, tests |
+| `Speaker.say(english, malayalam)` | Starts speaking without blocking; ignored while already speaking. | str, str | bool (started or not) | `app.run` (key `t`), tests |
+| `Speaker.is_busy()` | True while still speaking. | none | bool | `say`, tests |
+| `Speaker.stop()` | Stops speaking (when the app quits). | none | none | `app.run` |
+| `_start_chain(jobs)` | Runs the languages one after another in a background process. | list of (culture, text) | `subprocess.Popen` | `Speaker.say` |
+
+**Run (sound check):** `.venv\Scripts\python src\speech.py`
