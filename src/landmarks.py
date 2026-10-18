@@ -110,6 +110,24 @@ def build_feature_vector(left_hand=None, right_hand=None, pose=None):
     return np.concatenate(parts).astype(np.float32)
 
 
+def hand_coverage(sequence):
+    """
+    Fraction of frames in which at least one hand was detected.
+
+    Used to throw away bad samples (e.g. the signer's hands were out of view).
+
+    Args:
+        sequence: (T, config.NUM_FEATURES) array of feature vectors.
+    Returns:
+        float between 0.0 (no hands in any frame) and 1.0 (hands in every frame).
+    """
+    sequence = np.asarray(sequence)
+    if len(sequence) == 0:
+        return 0.0
+    hands = sequence[:, :2 * config.HAND_FEATURES]
+    return float(np.mean(np.any(hands != 0, axis=1)))
+
+
 def _landmarks_to_array(landmark_list):
     """Convert a MediaPipe landmark list into an (N, 3) NumPy array."""
     return np.array([[lm.x, lm.y, lm.z] for lm in landmark_list.landmark],

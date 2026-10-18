@@ -18,6 +18,9 @@ SIGNS_JSON = ROOT_DIR / "signs.json"      # label -> {"en": ..., "ml": ...}
 
 MODEL_PATH = MODELS_DIR / "isl_lstm.keras"
 LABELS_PATH = MODELS_DIR / "labels.json"
+SPLIT_PATH = MODELS_DIR / "split.json"    # which files went to train/val/test
+APP_FPS_PATH = REPORTS_DIR / "app_fps.json"   # written by app.py, read by evaluate.py
+SCREENSHOTS_DIR = REPORTS_DIR / "screenshots"
 MALAYALAM_FONT = FONTS_DIR / "NotoSansMalayalam-Regular.ttf"
 FRIBIDI_DIR = ROOT_DIR / "assets" / "fribidi"   # libfribidi-0.dll for Malayalam shaping on Windows
 
@@ -39,6 +42,29 @@ NUM_FEATURES = 2 * HAND_FEATURES + POSE_FEATURES
 SEQ_LEN = 30                              # frames per sign sample
 DEFAULT_NUM_SEQUENCES = 30                # samples to record per sign
 
+# ---------------------------------------------------------------- data collection
+COUNTDOWN_FIRST = 5                       # seconds before the first sample of a sign
+COUNTDOWN_BETWEEN = 2                     # seconds between later samples
+MIN_HAND_COVERAGE = 0.5                   # a sign sample must show hands in >= 50% of frames
+
+# ---------------------------------------------------------------- dataset sources
+INCLUDE_PREFIX = "include_"               # data/<sign>/include_<n>.npy came from INCLUDE
+SOURCE_OWN = "own"
+SOURCE_INCLUDE = "include"
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv"}
+VIDEO_MAX_WIDTH = 640                     # shrink big videos for faster landmark extraction
+
+# ---------------------------------------------------------------- training
+RANDOM_SEED = 42
+TEST_FRACTION = 0.15                      # 70 / 15 / 15 split
+VAL_FRACTION = 0.15
+AUGMENT_COPIES = 2                        # extra augmented copies per training sample
+EPOCHS = 200
+BATCH_SIZE = 32
+EARLY_STOP_PATIENCE = 20                  # stop after this many epochs without val improvement
+LEARNING_RATE = 1e-3
+DROPOUT = 0.3
+
 # ---------------------------------------------------------------- vocabulary
 IDLE_LABEL = "nothing"                    # "no sign" class, never shown
 SIGNS = [
@@ -54,4 +80,8 @@ MIN_TRACKING_CONFIDENCE = 0.5
 # ---------------------------------------------------------------- real-time app
 CONFIDENCE_THRESHOLD = 0.8                # min probability to accept a sign
 STABLE_PREDICTIONS = 5                    # same sign must win this many times in a row
+PREDICT_EVERY = 2                         # run the model every N frames (saves CPU)
+MAX_SENTENCE_WORDS = 7                    # subtitle shows only the most recent words
 CAMERA_INDEX = 0                          # default webcam
+FRAME_WIDTH = 640
+FRAME_HEIGHT = 480

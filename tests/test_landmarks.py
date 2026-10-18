@@ -4,7 +4,7 @@ import numpy as np
 
 import config
 from src.landmarks import (LandmarkExtractor, build_feature_vector,
-                           normalise_hand)
+                           hand_coverage, normalise_hand)
 
 
 def _fake_hand(seed=0):
@@ -66,6 +66,15 @@ def test_zero_hand_does_not_divide_by_zero():
     out = normalise_hand(np.zeros((21, 3)))
     assert not np.any(np.isnan(out))
     assert not np.any(out)
+
+
+def test_hand_coverage():
+    hand = _fake_hand()
+    with_hand = build_feature_vector(hand, None)
+    empty = build_feature_vector(None, None)
+    assert hand_coverage(np.array([with_hand] * 3 + [empty])) == 0.75
+    assert hand_coverage(np.array([empty] * 4)) == 0.0
+    assert hand_coverage(np.zeros((0, config.NUM_FEATURES))) == 0.0
 
 
 def test_hands_detected_count():
