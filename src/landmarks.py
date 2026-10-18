@@ -97,6 +97,7 @@ def build_feature_vector(left_hand=None, right_hand=None, pose=None):
         Missing parts are zeros.
     """
     def hand_part(hand):
+        """One hand -> 63 normalised numbers, or 63 zeros if it is missing."""
         if hand is None:
             return np.zeros(config.HAND_FEATURES, dtype=np.float32)
         return normalise_hand(hand).flatten()

@@ -51,7 +51,7 @@ MediaPipe finds up to two hands and gives 21 points per hand, each with x, y, z.
 |---|---|---|---|---|
 | `normalise_hand(points)` | Moves the wrist to the origin and scales by hand size. | `points`: (21, 3) array | (21, 3) float32 array (zeros if hand size is 0) | `build_feature_vector`, tests |
 | `normalise_pose(points)` | Same idea for body points: origin between the shoulders, scaled by shoulder width. Only used if `config.USE_POSE` is on. | `points`: (33, 3) pose array | (7, 3) float32 array | `build_feature_vector` |
-| `build_feature_vector(left_hand, right_hand, pose)` | Normalises each hand, fills missing hands with zeros and joins them into one vector. | each hand: (21, 3) array or `None`; `pose`: (33, 3) or `None` | (126,) float32 vector | `LandmarkExtractor.process`, tests |
+| `build_feature_vector(left_hand, right_hand, pose)` | Normalises each hand, fills missing hands with zeros and joins them into one vector. The small inner helper `hand_part(hand)` does this for one hand. | each hand: (21, 3) array or `None`; `pose`: (33, 3) or `None` | (126,) float32 vector | `LandmarkExtractor.process`, tests |
 | `hand_coverage(sequence)` | Fraction of frames in which any hand was seen, used to reject bad samples. | (T, 126) array | float 0.0–1.0 | `collect_data.py`, `extract_from_videos.py`, tests |
 | `_landmarks_to_array(landmark_list)` | Internal helper: MediaPipe landmark object → NumPy array. | MediaPipe landmark list | (N, 3) array | `LandmarkExtractor.process` |
 | `class LandmarkExtractor` | Wraps MediaPipe so the rest of the code only sees NumPy vectors. Use it with `with LandmarkExtractor() as ex:`. | `static_image_mode`: bool (False for video) | object | `collect_data.py`, `app.py`, `extract_from_videos.py`, `__main__` demo |
@@ -107,7 +107,7 @@ It walks a folder of videos where **the folder name is the sign** (e.g. `raw/inc
 | `discover_labels(data_dir)` | Lists, in alphabetical order, the sign folders that contain samples. Position in the list = class id. | Path | list of str | `load_dataset`, tests |
 | `load_dataset(data_dir, labels)` | Reads every sample and checks its shape. | Path, list or None | `(X (N,30,126), y (N,), labels, paths)` | `train.py`, `__main__`, tests |
 | `load_files(paths, labels)` | Loads a specific list of files, e.g. the saved test split. | list of paths, list of labels | `(X, y)` | `evaluate.py`, tests |
-| `split_dataset(X, y, paths, ...)` | Stratified 70/15/15 split with a fixed seed, so it is the same every time. Each class needs 7 or more samples. | arrays + paths | dict `{"train"/"val"/"test": (X, y, paths)}` | `train.py`, tests |
+| `split_dataset(X, y, paths, ...)` | Stratified 70/15/15 split with a fixed seed, so it is the same every time. Each class needs 7 or more samples. The inner helper `pick(ids)` selects the samples for one part. | arrays + paths | dict `{"train"/"val"/"test": (X, y, paths)}` | `train.py`, tests |
 | `_as_points(sequence)` | Reshapes (30, 126) into (30, 42, 3) so each row is one point. | array | array | `augment_sequence` |
 | `augment_sequence(sequence, rng)` | One changed copy: scale ±10%, rotation ±15°, small noise, time shift ±3 frames. Missing hands stay zero. | (30, 126) array, NumPy random generator | (30, 126) float32 | `augment_dataset`, tests |
 | `augment_dataset(X, y, copies, seed)` | Originals plus `copies` augmented versions, shuffled. **Training data only.** | arrays, int, int | `(X_aug, y_aug)` | `train.py`, tests |

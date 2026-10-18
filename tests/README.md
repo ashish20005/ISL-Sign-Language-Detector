@@ -53,7 +53,8 @@ From the `isl-translator/` folder:
 | `test_next_index_empty_or_missing_folder` | It starts at 0. | `next_sample_index` |
 | `test_next_index_continues_numbering` | 0, 1, 5 existing gives 6, so nothing is overwritten. | `next_sample_index` |
 | `test_next_index_ignores_include_files` | `include_9.npy` doesn't affect our numbering. | `next_sample_index` |
-| `test_parse_args_defaults` / `_custom` | Command-line defaults and options. | `parse_args` |
+| `test_parse_args_defaults` | With no options, it uses the defaults from `config.py`. | `parse_args` |
+| `test_parse_args_custom` | `--signs` and `--sequences` are read correctly. | `parse_args` |
 
 ## `test_extract_from_videos.py`
 | Function | What it checks | Tests |

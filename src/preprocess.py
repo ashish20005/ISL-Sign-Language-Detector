@@ -139,6 +139,7 @@ def split_dataset(X, y, paths, test_fraction=config.TEST_FRACTION,
                                           stratify=y[idx_rest], random_state=seed)
 
     def pick(ids):
+        """Select the samples at these positions: (X, y, paths)."""
         return X[ids], y[ids], [paths[i] for i in ids]
 
     return {"train": pick(idx_train), "val": pick(idx_val), "test": pick(idx_test)}
