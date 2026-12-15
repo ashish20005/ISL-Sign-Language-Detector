@@ -42,6 +42,8 @@ Run these from this folder.
 .venv\Scripts\python src\landmarks.py     # webcam: hand skeletons + FPS, press q to quit
 ```
 **2. Record training data** (about 30 samples per sign; use different people, lighting and backgrounds)
+
+Easiest: start the website (`.venv\Scripts\python src\web_server.py`), open **Record**, pick a sign and press **Start recording**. Or use the terminal tool:
 ```
 .venv\Scripts\python src\collect_data.py --signs hello thank_you yes no
 .venv\Scripts\python src\collect_data.py --signs nothing --sequences 40
@@ -59,10 +61,24 @@ For `nothing`, rest your hands, scratch your head, move randomly, or step out of
 .venv\Scripts\python src\train.py         # model -> models/, curves -> reports/
 .venv\Scripts\python src\evaluate.py      # reports/metrics.md + confusion matrix
 ```
+**4b. (Optional) Train the fingerspelling model** for letters A–Z and digits 1–9 from an image dataset (one folder per letter). This is a separate single-frame model; the LSTM is unchanged.
+```
+.venv\Scripts\python src\train_letters.py --images-dir C:\path\to\ISL\data --limit 50   # quick test
+.venv\Scripts\python src\train_letters.py --images-dir C:\path\to\ISL\data              # full run
+```
+Output: `models/isl_letters.keras` plus `reports/letters_*`. Extracted landmarks are cached in `data_letters/` (not in git).
+The website then offers **Spell mode**: hold a letter for about a second to add it, lower your hands for 1 s to end the word, and the spelled words appear as a subtitle at the bottom of the video.
+
 **5. Run the live translator**
 ```
 .venv\Scripts\python src\app.py           # q quit | c clear | space pause | s screenshot | t speak
 ```
+Or as the **SignBridge website** in the browser (still offline, served from this computer). On the Translator page, **Start Camera** / **Start Translation** asks for a name and starts a new, empty translation that is recorded (a REC timer runs on the video). **Stop Translation** / **Stop Camera** saves it in `recordings/` under that name. The **History** list shows it by name, and a click plays the video with its English and Malayalam translations:
+```
+.venv\Scripts\python src\web_server.py      # opens http://localhost:8000
+```
+Training data can also be recorded in the website: the **Record** page saves the same `data/<sign>/<n>.npy` files as `collect_data.py`.
+(The older, simpler Streamlit page still works: `.venv\Scripts\streamlit run src\web_app.py`.)
 Then run `evaluate.py` again to add the live FPS to `reports/metrics.md`.
 
 To add a new sign, add it to `SIGNS` in `config.py` and to `signs.json` (English + Malayalam), record it, and retrain.
@@ -76,6 +92,7 @@ To add a new sign, add it to `SIGNS` in `config.py` and to `signs.json` (English
 | 4 | Evaluation + metrics report | done (tested on synthetic data) |
 | 5 | Real-time app with prediction smoothing | code done; needs a trained model + webcam |
 | 6 | Import INCLUDE dataset videos | code done; needs the downloaded videos |
+| extra | SignBridge website (`src/web_server.py` + `web/`) | done; live webcam run not yet verified |
 | extra | Offline text-to-speech (`t` key) | done (English; Malayalam if a Windows ml-IN voice is installed) |
 
 **Speed measured so far:** the model classifies one 30-frame sequence in about 1–4 ms on this laptop's CPU, so the frame rate depends mainly on the webcam and MediaPipe.
@@ -88,10 +105,13 @@ To add a new sign, add it to `SIGNS` in `config.py` and to `signs.json` (English
 |---|---|
 | [`config.py`](config.py) | Every setting in one place: sequence length, sign list, paths, thresholds. |
 | [`signs.json`](signs.json) | Sign label → English + Malayalam text. |
+| [`web/`](web/README.md) | The SignBridge website page (HTML, CSS, JavaScript) served by `src/web_server.py`. |
+| `.streamlit/config.toml` | Settings for the web version: no first-run email prompt, local-only, no usage stats. |
 | [`src/`](src/README.md) | All program code. |
 | [`tests/`](tests/README.md) | Automatic unit tests. |
 | [`data/`](data/README.md) | Recorded training sequences (not in git). |
 | [`raw/`](raw/README.md) | Downloaded dataset videos (not in git). |
+| [`recordings/`](recordings/README.md) | Translator sessions saved by the website: video + timed translations (not in git). |
 | [`models/`](models/README.md) | Trained model files. |
 | [`reports/`](reports/README.md) | Plots and metrics for the report. |
 | [`assets/`](assets/README.md) | Fonts. |

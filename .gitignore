@@ -9,6 +9,10 @@ data/*
 !data/README.md
 raw/*
 !raw/README.md
+data_letters/
+# Session recordings from the website (personal videos) — keep only the README
+recordings/*
+!recordings/README.md
 
 # Training logs
 logs/

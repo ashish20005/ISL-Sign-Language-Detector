@@ -20,10 +20,15 @@ Tools: `collect_data.py` records samples, `extract_from_videos.py` imports datas
 | `extract_from_videos.py` | Turns dataset videos (e.g. INCLUDE) into samples in the same format. |
 | `preprocess.py` | Loads all samples, splits 70/15/15 and augments the training data. |
 | `train.py` | Builds and trains the LSTM; saves the model, the label order, the split and plots. |
+| `train_letters.py` | Trains a separate single-frame model for letters A–Z and digits 1–9 from an image dataset. |
+| `speller.py` | Spell mode: turns letter predictions into words (hold a letter to add it, lower your hands to end the word). |
+| `recordings.py` | Saves, lists and deletes recorded translator sessions (video + timed translations) in `recordings/`. |
 | `evaluate.py` | Accuracy, precision/recall/F1, confusion matrix and speed; writes `reports/metrics.md`. |
 | `translator.py` | Looks up the English and Malayalam text for a sign label in `signs.json`. |
 | `render.py` | Draws English and Malayalam text on OpenCV frames with Pillow, because OpenCV can't draw Malayalam. |
 | `app.py` | The real-time translator: webcam → sign → bilingual subtitles. |
+| `web_app.py` | The same translator as a local web page (Streamlit), for showing it in a browser. |
+| `web_server.py` | The SignBridge website: serves `web/` and runs the same pipeline behind it (main web version). |
 | `speech.py` | Optional offline text-to-speech of the sentence, using the voices built into Windows. |
 
 ## How to run (from the `isl-translator/` folder)
@@ -36,6 +41,8 @@ Tools: `collect_data.py` records samples, `extract_from_videos.py` imports datas
 .venv\Scripts\python src\train.py                              # train the model
 .venv\Scripts\python src\evaluate.py                           # results -> reports/
 .venv\Scripts\python src\app.py                                # live translator
+.venv\Scripts\streamlit run src\web_app.py                     # same, as a simple Streamlit page
+.venv\Scripts\python src\web_server.py                         # same, as the SignBridge website
 ```
 
 ---
@@ -44,6 +51,8 @@ Tools: `collect_data.py` records samples, `extract_from_videos.py` imports datas
 MediaPipe finds up to two hands and gives 21 points per hand, each with x, y, z. We always output **126 numbers per frame**: the left hand's 63, then the right hand's 63. A hand that isn't visible is all zeros, so the length never changes.
 
 **Normalisation** (why the model works anywhere in the frame): we move every point so the wrist is at (0, 0, 0), then divide by the distance from the wrist to the middle-finger knuckle. The same hand shape then gives the same numbers whether it is near or far, left or right in the frame.
+
+**No fake hands on the face:** MediaPipe must be 70% sure (`config.MIN_HAND_DETECTION_CONFIDENCE = 0.7`, default 0.5) before it starts tracking a new hand. At 0.5 it sometimes "found" a hand on the lips or face; on a 20 s webcam clip that gave 15 fake hands at 0.5, 3 at 0.65 and 0 at 0.7, while real hands at signing distance were kept. Once a real hand is found, tracking follows it anywhere, also in front of the mouth. Fake hands matter because they become features and would spoil training data.
 
 **Mirroring rule:** frames must be flipped with `cv2.flip(frame, 1)` before `process()`. MediaPipe's left/right labels assume a mirror (selfie) view, so every file feeds frames the same way: recording, the app and video import.
 
@@ -122,9 +131,34 @@ Model: `LSTM(64, sequences) → LSTM(128) → Dense(64, relu) → Dropout(0.3) �
 |---|---|---|---|---|
 | `build_model(num_classes, seq_len, num_features)` | Creates and compiles the LSTM. | int, int, int | Keras model: input (batch, 30, 126) → (batch, num_classes) | `train`, tests |
 | `accuracy_by_source(y_true, y_pred, paths)` | Accuracy for all samples, our recordings only, and INCLUDE only. | arrays of class ids, list of paths | dict `{"all"/"own"/"include": (accuracy, count)}` | `train`, `evaluate.py`, tests |
-| `save_plots(history, reports_dir)` | Saves `accuracy.png` and `loss.png` (training vs validation per epoch). | dict, Path | list of Paths | `train` |
+| `save_plots(history, reports_dir, prefix)` | Saves `accuracy.png` and `loss.png` (training vs validation per epoch). `prefix` (e.g. `"letters_"`) is added to the file names. | dict, Path, str | list of Paths | `train`, `train_letters.py` |
 | `parse_args(argv)` | `--data-dir`, `--models-dir`, `--reports-dir`, `--epochs`, `--batch-size`, `--augment`, `--tensorboard`. | list or None | Namespace | `__main__` |
 | `train(args)` | Load → check translations → split → augment → fit → save the model, `labels.json`, `split.json` and plots → print test accuracy. | Namespace | dict of test accuracies | `__main__` |
+
+---
+
+## `train_letters.py` (fingerspelling model: letters A–Z and digits 1–9 from images)
+This is a **second, separate model**. The LSTM above recognises *moving* signs from 30 frames. A letter is one hand *shape*, so this model looks at **one frame**, which is 126 numbers. The image dataset has one folder per label (`A/`, `B/`, … `9/`).
+
+1. **Extract:** each image is mirrored and passed through the same `LandmarkExtractor` as the webcam, using `static_image_mode=True`. Several worker processes run in parallel. The results are cached per label in `data_letters/<label>.npz`, so a stopped or repeated run skips labels that are already done (the cache is reused only if it came from the same folder and the same number of images). Images with no detected hand are skipped and counted.
+2. **Train:** a stratified 70/15/15 split, then augmentation of the training vectors (mirror, scale, rotate, noise), then a dense network: `Dense(256) → Dropout → Dense(128) → Dropout → Dense(num_labels, softmax)`.
+
+Outputs: `models/isl_letters.keras`, `models/letters_labels.json`, `reports/letters_accuracy.png`, `letters_loss.png`, `letters_confusion_matrix.png` and `letters_metrics.md`.
+
+| Function | What it does | Inputs | Output | Called by |
+|---|---|---|---|---|
+| `list_images(images_dir, limit)` | Finds the images in each label folder, in alphabetical order. | Path, int or None | dict {label: [Paths]} | `extract_all`, `train_letters`, tests |
+| `_init_worker()` | Creates one MediaPipe extractor inside each worker process. | none | none | `Pool` in `extract_all` |
+| `image_to_features(path)` | Image → mirrored → 126 numbers; `None` if there's no hand. | path | (126,) float32 or None | worker processes |
+| `extract_label(label, files, cache_dir, pool)` | Extracts one label, or loads it from the cache if the source folder and image count match. | str, list, Path, Pool | `(features, names, skipped)` | `extract_all` |
+| `extract_all(images_dir, cache_dir, limit, workers)` | Stage 1 for every label, printing progress. | Path, Path, int, int | `(X (N,126), y, labels, names)` | `train_letters` |
+| `mirror_vector(features)` | Mirrors a frame: negates x and swaps the left and right hand slots. | (126,) | (126,) | `augment_vector`, tests |
+| `augment_vector(features, rng)` | One changed copy: 50% mirrored, scale ±10%, rotation ±15° and noise. A missing hand stays zero. | (126,), Generator | (126,) | `augment_vectors`, tests |
+| `augment_vectors(X, y, copies, seed)` | Originals plus augmented copies, shuffled. **Training data only.** | arrays, int, int | `(X_aug, y_aug)` | `train_letters`, tests |
+| `build_letters_model(num_classes, num_features)` | Creates and compiles the dense network. | int, int | Keras model: (batch, 126) → (batch, num_classes) | `train_letters`, tests |
+| `write_metrics(path, labels, y_true, y_pred, skipped, total_images)` | Writes `letters_metrics.md` with accuracy and per-letter precision, recall and F1. | see docstring | accuracy (float) | `train_letters` |
+| `parse_args(argv)` | `--images-dir`, `--cache-dir`, `--models-dir`, `--reports-dir`, `--limit`, `--workers`, `--epochs`, `--batch-size`, `--augment`, `--extract-only`. | list or None | Namespace | `__main__` |
+| `train_letters(args)` | Extract → split → augment → fit → save → test. | Namespace | test accuracy, or None with `--extract-only` | `__main__` |
 
 ---
 
@@ -195,6 +229,131 @@ On every frame it captures and mirrors the image, extracts landmarks and adds th
 
 ---
 
+## `web_app.py` (the live translator as a web page)
+The same pipeline as `app.py`, shown in a browser page made with **Streamlit**. It reuses `PredictionSmoother`, `SentenceBuffer`, `FpsCounter` and `DEMO_WORDS` from `app.py`. It still runs fully offline: `streamlit run` starts a small web server on this computer (http://localhost:8501; settings in `.streamlit/config.toml`), the webcam is read here with OpenCV, and the page only displays the result. The browser can show Malayalam text by itself, so the subtitles are plain HTML (no Pillow). The video frame only gets the hand skeleton.
+
+Sidebar: **Start camera** toggle, camera index, confidence threshold and stable-predictions sliders, **Clear**, **Speak**. If `models/` has no trained model, the page runs in **demo mode** and shows buttons that add the sample words. Streamlit reruns the whole script whenever a control changes, so the sentence and the smoother are kept in `st.session_state`, and the translator, model and speaker are loaded once with `st.cache_resource`. Switching the camera off stops the loop and frees the webcam. Don't run it while `app.py` is open, because only one program can use the webcam at a time.
+
+**Run:** `.venv\Scripts\streamlit run src\web_app.py`
+
+| Function | What it does | Inputs | Output | Called by |
+|---|---|---|---|---|
+| `status_text(current, confidence, window_fill, demo)` | The status line (collecting / waiting / sign + %). | str or None, float, int, bool | `(text, is_good)` | `main`, tests |
+| `subtitles_html(english, malayalam)` | HTML for the two subtitle lines, with the text escaped. | str, str | str | `main`, tests |
+| `load_model(models_dir)` | Loads the LSTM and `labels.json` if present. | path | `(model, labels)`, or `(None, config.SIGNS)` for demo | `main`, tests |
+| `PAGE_CSS` | Styles for the status box and subtitles. | constant str | — | `main` |
+| `main()` | Builds the page and runs the webcam loop while the camera is on. | none | none | `streamlit run` |
+
+---
+
+## `web_server.py` (the SignBridge website)
+The main web version. The same pipeline as `app.py` runs here in Python; the page in [`web/`](../web/README.md) only **displays** the result. It reuses `PredictionSmoother`, `SentenceBuffer` and `FpsCounter` from `app.py` and `load_model` from `web_app.py`. Only Python's built-in `http.server` is used (no extra packages), and it listens on `127.0.0.1` only, so other computers can't see the webcam.
+
+How the page and Python talk:
+* `GET /` and other paths: the files in `web/` (plus the Malayalam font from `assets/fonts/`). Paths outside `web/` are refused.
+* `GET /frame.jpg?after=<id>`: the **newest** webcam frame (JPEG, with hand skeletons) that is newer than frame `<id>`; it waits up to 1 s for one, else answers 204. The page asks again as soon as it has drawn a frame, so old frames are skipped and the video never lags behind (an endless MJPEG stream lagged, because frames piled up in network buffers when the browser fell behind). Connections are kept open (HTTP/1.1), so frames don't each need a new connection.
+* `GET /api/state`: everything the page shows (sentence in both languages, gesture status, history, FPS, demo flag) as JSON. The page asks 4 times a second.
+* `GET /api/signs`: the vocabulary for the About page.
+* `GET /api/recordings`: the saved session recordings (newest first). `GET /recordings/<id>.webm|.mp4|.jpg`: their files, with `Range` support so the player can seek. Only file names that match the recording-id pattern are served.
+* `POST /api/session/stop`: the page uploads the session's video (raw bytes, `Content-Type: video/webm` or `video/mp4`, header `X-Session-Id`). It is streamed to `recordings/<id>.part` in 1 MB pieces, never held in memory, then saved with the translations. Wrong id, empty or non-video uploads, uploads over `MAX_RECORDING_MB`, a full disk, or a POST from another website are refused, and the connection is closed so unread bytes can't be mistaken for a new request.
+* `POST /api/<action>`: the buttons: `camera/start`, `camera/stop`, `translate/start`, `translate/stop`, `clear`, `history/clear`, `reset`, `simulate` (demo mode only), `speak`, `mode` (JSON body `{"mode": "spell"}` or `"words"`), `spell/space`, `spell/backspace`, `session/start` (a recording started), `recordings/delete` (JSON body `{"id": "..."}`), and for the Record page `record/start` (JSON body `{"sign": "hello", "count": 30}`; it also starts the camera), `record/stop`, `record/undo`. Bad input (unknown sign, bad count, broken JSON) gets a 400 with an `error` message. A POST whose `Origin` header is another website is refused, so other web pages can't press the buttons.
+
+**Speed fixes (measured on this laptop):** (1) `full_speed_on_windows()` switches off Windows 11 power throttling (EcoQoS). Otherwise, while you look at the browser, Windows treats the server as background work and moves it to the CPU's slow cores: MediaPipe went from 12 ms to 88–160 ms per frame (≈300 ms with hands), so video and skeleton lagged at ~3 FPS. (2) `LatestFrameReader` reads the camera nonstop and keeps only the newest frame, so when a frame takes longer than 33 ms the camera driver can't queue up old pictures. The live loop runs in its own thread inside `Engine`, with the same steps as `app.py`: take the newest frame, mirror, landmarks, draw the skeleton **on that same frame**, model, publish. (A version that ran tracking in a second thread and drew the newest available skeleton on later frames made the skeleton trail moving hands, so it was dropped.) The page shows the honest frame rate from `RateMeter`; a lock stops a web request and the loop from changing the state at the same moment. **Record page** (training data from the website): the same rules and files as `collect_data.py`: a countdown (`COUNTDOWN_FIRST`, then `COUNTDOWN_BETWEEN` seconds), `SEQ_LEN` recorded frames, saved as `data/<sign>/<n>.npy` (30 × 126, float32) numbered after the highest existing file so nothing is overwritten (`next_sample_index` from `collect_data.py`). A real sign with hands in under `MIN_HAND_COVERAGE` of the frames is not saved and is recorded again; the `nothing` class may have no hands. Countdown frames are never saved, and translation pauses while recording. It records in the same live loop as the translator, so samples look exactly like what recognition sees later. **Undo** deletes only files saved from the page in this session.
+
+**Two modes.** **Words** is the LSTM (30 frames → one sign from `signs.json`). **Spell** uses the fingerspelling model from `train_letters.py` (`models/isl_letters.keras`): every frame with a hand goes through that model (about 1 ms), and a `Speller` (`speller.py`) turns the letters into words that are shown as a subtitle at the bottom of the video. Spelled words that exist in `signs.json` (e.g. WATER) get their Malayalam text; other words stay in English in the Malayalam line. Spell is the default when only the letters model exists. "Demo mode" means there is no model for the **current** mode.
+
+Without a trained model the page runs in clearly labelled **demo mode**: the camera and skeletons work, and **Simulate a sign** adds sample words marked "demo". Don't run it while `app.py` or `web_app.py` is using the webcam.
+
+**Run:** `.venv\Scripts\python src\web_server.py` (options: `--camera`, `--port`, `--threshold`, `--stable`, `--models-dir`, `--data-dir`, `--recordings-dir`, `--no-browser`)
+
+**Named translations.** **Start Camera** or **Start Translation** asks for a **name**. `start_session(name)` then begins a new session: the sentence and the spelled text are cleared (a new translation never continues the previous one), and translation switches on (it is off until then). **Stop Translation** (`set_translating(False)`) or **Stop Camera** ends it (`_end_session`), and it is saved under that name. **Session recording.** While a session runs, the page records it. The **browser** records the video it shows (with the hand skeletons), and the timer runs on the page. The engine keeps a `session` dict: every translation made meanwhile goes into it with its time in seconds (`_remember`), and a thumbnail (the frame after `THUMBNAIL_AFTER_SECONDS`) is kept. `stop_camera` finishes a word being spelled and marks the session as ended. The page then uploads the video, and `finish_session` saves everything with `recordings.save_session`.
+
+| Function / class | What it does | Inputs | Output | Called by |
+|---|---|---|---|---|
+| `gesture_status(camera_on, translating, demo, current, confidence, window_fill, hands, threshold)` | Text and colour level of the "Gesture status" pill. | bools, label or None, float, ints | `(text, level)`; level is `off` / `idle` / `busy` / `good` | `Engine.snapshot`, tests |
+| `spell_status(camera_on, translating, has_model, hands, spell, threshold)` | The same pill in Spell mode ("Show a letter", "Holding: A (97%)", "Added: A"). | bools, int, `Speller.view()` dict, float | `(text, level)` | `Engine.snapshot`, tests |
+| `full_speed_on_windows()` | Turns off Windows power throttling for this process and sets "above normal" priority (no effect on other systems). | none | bool (accepted?) | `main`, tests |
+| `count_samples(data_dir, labels)` | Counts each sign's own (`<n>.npy`) and imported (`include_<n>.npy`) samples. | path, labels | dict label → `{own, imported}` | `Engine`, tests |
+| `class LatestFrameReader` | Reads the webcam in its own thread and keeps only the newest frame (`frame_id`, `captured_at`, `ok`). | opened `cv2.VideoCapture` | object | `_camera_loop`, tests |
+| `LatestFrameReader.latest(after, timeout)` | The newest frame if newer than `after`. | frame id, seconds | `(frame_id, frame, captured_at)` or None | `_camera_loop`, tests |
+| `LatestFrameReader.stop()` | Stops the reading thread (before `cap.release()`). | none | none | `_camera_loop`, tests |
+| `class RateMeter` / `tick(now)` | Frames per second counted over whole seconds (averaging 1/gap per frame hid stutters: it showed 34 FPS while the real rate was 5). | optional time | float rate | `_camera_loop`, tests |
+| `class Engine` | Owns the webcam thread, the models, the sentence, the speller and the history. | model or None, labels, `Translator`, `Speaker`, camera index, threshold, stable, `data_dir`, `letters_model`, `letter_labels`, `mode` | object | `main`, tests |
+| `Engine._is_demo()` | True when the current mode has no model. | none | bool | `__init__`, `set_mode` |
+| `Engine.lines()` | The text to show, copy and speak in the current mode: `(english, malayalam)`, at most `MAX_SENTENCE_WORDS` words, like the Words subtitle. | none | tuple of str | `snapshot`, `speak` |
+| `Engine.set_mode(mode)` | Switches between `"words"` and `"spell"`; raises `ValueError` for anything else (so does an unknown `mode` given to `Engine`). | str | none | `/api/mode`, tests |
+| `Engine.spell_frame(features, hands, now)` | Spell mode, one frame (lock held): letters model → `Speller.update`; a finished word goes to the history. | (126,) vector, int, time | none | `_camera_loop`, tests |
+| `Engine.add_word(word, confidence)` | Puts a spelled word in the history (lock held); confidence = the word's least sure letter. | str, float | none | `spell_frame`, `spell_space` |
+| `Engine.spell_space()` / `spell_backspace()` | End the word now / delete the last letter. | none | none | `/api/spell/space`, `/api/spell/backspace`, tests |
+| `Engine.camera_on()` | Is the webcam thread running? | none | bool | `snapshot`, `send_frame` |
+| `Engine.snapshot()` | Everything the page shows (incl. `fps`, `delay_ms` camera→ready, `process_ms` MediaPipe time), as a JSON-ready dict. | none | dict | `/api/state`, tests |
+| `Engine.signs()` | The vocabulary without the idle class. | none | list of `{label, en, ml}` | `/api/signs`, tests |
+| `Engine.add_sign(label, confidence)` | Adds a sign to the sentence and the history (`confidence=None` means demo data). Call with the lock held. | str, float or None | none | `_camera_loop`, `simulate`, tests |
+| `Engine.simulate()` | Demo mode in Words mode only: adds the next sign from `signs.json`. | none | none | `/api/simulate` |
+| `Engine.clear()` / `clear_history()` / `reset()` | Empty the sentence / the history / both. | none | none | buttons, tests |
+| `Engine.start_recording(sign, count)` | Starts a recording of `count` samples (1–200); raises `ValueError` for bad input. | str, int | none | `/api/record/start`, tests |
+| `Engine.record_frame(features, now)` | One step of the recording per frame (lock held): countdown → `SEQ_LEN` frames → hand check → save → next countdown; ends at the target. | (126,) vector, time | none | `_camera_loop`, tests |
+| `Engine.stop_recording()` | Stops; saved files are kept. | none | none | `/api/record/stop`, tests |
+| `Engine.undo_last_sample()` | Deletes the newest file saved from the page this session. | none | bool (deleted?) | `/api/record/undo`, tests |
+| `Engine._recording_view()` | The recording in progress as JSON for the page (phase, seconds left, frames, done/target). | none | dict or None | `snapshot` |
+| `Engine.set_translating(on)` | Switches recognition on or off; the camera keeps running. Off = Stop Translation, which also ends the session. | bool | none | buttons |
+| `Engine.speak()` | Speaks the sentence with the offline Windows voice. | none | bool (started?) | `/api/speak` |
+| `Engine.start_camera()` / `stop_camera()` | Starts the webcam thread / stops it and frees the webcam. | none | none | buttons, `main` |
+| `Engine._camera_loop()` | The live loop: newest frame (via `LatestFrameReader`), mirror, (while recording: `record_frame` instead of translating; in Spell mode: `spell_frame` instead of the LSTM, with `Speller.interrupt()` whenever spelling resumes after a break), landmarks, draw the skeleton on the same frame, LSTM every `PREDICT_EVERY` frames, smoothing, publish the JPEG. | none | none | thread from `start_camera` |
+| `Engine.wait_for_frame(after, timeout)` | Waits for a frame newer than `after` and returns the newest one. | frame id, seconds | `(frame_id, jpeg_bytes)` or None | `send_frame`, tests |
+| `Engine._remember(entry)` | Adds a translation to the history and, while recording, to the session with its time `t` (lock held). | dict | none | `add_sign`, `add_word` |
+| `Engine.start_session(name)` | Starts a new, named session: checks the name, clears the text, switches translation on (an unfinished earlier session is dropped); `ValueError` for a bad name. | str | session id | `/api/session/start` (JSON `{"name": ...}`), tests |
+| `Engine._end_session()` | Ends the session in progress (lock held): finishes a word being spelled, marks it ended, keeps a thumbnail. | none | none | `set_translating(False)`, `stop_camera` |
+| `Engine.session_id()` | Id of the session in progress, or None. | none | str or None | upload handler |
+| `Engine.finish_session(session_id, video_path, extension)` | Saves the session with its uploaded video; `ValueError` if that session isn't the one in progress. | str, Path, str | metadata dict | upload handler |
+| `Engine.discard_session()` | Drops the session without saving (bad or empty upload). | none | none | upload handler |
+| `Engine.list_recordings()` / `delete_recording(id)` | The saved sessions / delete one (`ValueError` for a bad id). | — / str | list / bool | `/api/recordings`, `/api/recordings/delete` |
+| `static_path(url_path, web_dir)` | Maps a URL to a file in `web/`, refusing anything outside it. | str, path | Path or None | `do_GET`, tests |
+| `make_handler(engine, web_dir)` | Builds the request handler class (`do_GET`, `do_POST`, `send_frame`, `send_body`, `send_json`, and for recordings `receive_recording` (the upload), `send_file` (with Range), `refuse` and `other_site`). | `Engine`, path | handler class | `make_server` |
+| `make_server(engine, host, port, web_dir)` | Creates the threaded web server (port 0 = any free port). | `Engine`, str, int, path | `ThreadingHTTPServer` | `main`, tests |
+| `parse_args(argv)` | Command-line options. | list or None | `argparse.Namespace` | `main` |
+| `main(argv)` | Loads the LSTM and (if present) the letters model, starts the server, opens the browser; Ctrl+C stops it and frees the webcam. | list or None | none | `__main__` |
+
+---
+
+## `speller.py` (Spell mode: letters → words)
+The rules, which are easy to show live: **hold** a letter steady for `LETTER_HOLD_SECONDS` (0.8 s) and it is added. A held letter is added **once**; to add the same letter again (the "LL" in HELLO), lower your hand for at least `RELEASE_SECONDS` (0.25 s), or sign a different letter in between. Shorter gaps (MediaPipe losing the hand for a frame or two) and one-frame flickers to another letter are ignored, so a held letter is never doubled. Space and Backspace don't make a still-held letter come straight back either. Keep your hands out of view for `WORD_GAP_SECONDS` (1 s) to **end the word**. Letters under `SPELL_THRESHOLD` (90%) are ignored. The time is passed in, so the tests don't have to wait.
+
+| Function / class | What it does | Inputs | Output | Called by |
+|---|---|---|---|---|
+| `class Speller(labels, threshold, hold_seconds, word_gap_seconds, release_seconds)` | Keeps `words` (finished) and `current` (being spelled) and decides when a letter counts. Also keeps each letter's confidence: a word's confidence (`last_word_confidence`) is its least sure letter. | label list, float, seconds, seconds, seconds | object | `web_server.Engine`, tests |
+| `Speller.reset()` / `_reset_hold()` | Forget everything / forget only the letter being held. | none | none | `__init__`, `Engine.clear` |
+| `Speller.update(probabilities, now)` | One frame: `None` = no hand (may end the word), else the model output (may add a letter). | (num_letters,) array or None, seconds | finished word or None | `Engine.spell_frame`, tests |
+| `Speller._no_hand(now)` | The no-hand part of `update`: gaps under `RELEASE_SECONDS` are ignored; then the letter is released; after `WORD_GAP_SECONDS` the word ends. | seconds | finished word or None | `update` |
+| `Speller.interrupt()` | Forgets the timers after a pause (translation off, recording, mode switch, camera restart), so an old timer can't add a letter or end the word. Keeps the text. | none | none | `Engine._camera_loop`, tests |
+| `Speller.finish_word()` | Ends the current word (like Space). | none | word or None | `_no_hand`, `Engine.spell_space`, tests |
+| `Speller.backspace()` | Deletes the last letter; on an empty word, reopens the previous word. A still-held letter is not re-added. | none | none | `Engine.spell_backspace`, tests |
+| `Speller.text()` | Finished words plus the current word. | none | str | tests |
+| `Speller.view(max_words)` | Data for the spell bar: words (only the latest, so the subtitle never covers the video), current, letter, confidence, progress (0–1), holding. | int or None | dict | `Engine.snapshot`, tests |
+| `malayalam_for(word, mapping)` | Malayalam for a spelled word if `signs.json` has it, else the word itself. | str, dict | str | `Engine`, tests |
+| `load_letters_model(models_dir)` | Loads `isl_letters.keras` and `letters_labels.json`. | path | `(model, labels)` or `(None, [])` | `web_server.main` |
+
+---
+
+## `recordings.py` (saved translator sessions)
+Each session is stored as `recordings/<id>.webm` (or `.mp4`), `<id>.jpg` (the thumbnail) and `<id>.json` (its name, start time, length, mode, the translations with their times, and the full English and Malayalam text). The id is the start time (`20261215-163012`), so names sort by date. **Safety:** only names matching the id pattern are ever read, served or deleted, so a request can never reach another file. The JSON is written last (and atomically), so a half-saved session never shows up in the list, and a broken file is skipped instead of breaking the page.
+
+| Function | What it does | Inputs | Output | Called by |
+|---|---|---|---|---|
+| `clean_name(name)` | Checks and tidies a translation's name: removes control characters, collapses spaces, 1–60 characters, any language. `ValueError` otherwise. | str | str | `Engine.start_session`, tests |
+| `valid_id(session_id)` | Does the id match the pattern (`20261215-163012` or `...-2`)? | str | bool | `list_sessions`, `delete_session`, tests |
+| `new_id(folder, now)` | A new, unused id from the time (adds `-2`, `-3`, ... if needed). | Path, datetime | str | `Engine.start_session`, tests |
+| `video_extension(content_type)` | `video/webm` → `webm`, `video/mp4` → `mp4`; `ValueError` for anything else. | str | str | upload handler, tests |
+| `joined_text(items, key)` | All `en` (or `ml`) texts of the items, space-separated. | list, str | str | `save_session` |
+| `save_session(folder, session, video_path, extension)` | Moves the uploaded video into place, writes the thumbnail and the JSON. | Path, dict, Path, str | metadata dict | `Engine.finish_session`, tests |
+| `list_sessions(folder)` | Every complete session, newest first; broken or incomplete ones are skipped. | Path | list of dicts | `Engine.list_recordings`, tests |
+| `delete_session(folder, session_id)` | Deletes the JSON first, then the video and the picture. | Path, str | bool | `Engine.delete_recording`, tests |
+| `recording_file(folder, name)` | The file for `/recordings/<name>`, only for recording file names. | Path, str | Path or None | `do_GET`, tests |
+| `parse_range(header, size)` | Reads `Range: bytes=...` for seeking. | str or None, int | `(start, end)`, None (whole file) or `"invalid"` | `send_file`, tests |
+| `free_space_ok(folder, needed_bytes)` | Is there room for the upload plus 100 MB? | Path, int | bool | upload handler |
+
+---
+
 ## `speech.py` (optional text-to-speech)
 It speaks the sentence with the speech engine built into Windows (System.Speech, the same voices as Narrator), called through PowerShell. It works offline and needs no extra packages. The text is passed through stdin as UTF-8, so quotes or Malayalam letters can't break the command. Speaking runs in a separate process, so the video never freezes. Windows normally only has English voices, so only English is spoken. If a Malayalam (`ml-IN`) voice is installed, Malayalam is spoken afterwards automatically. On other operating systems speech is simply turned off.
 
@@ -202,8 +361,8 @@ It speaks the sentence with the speech engine built into Windows (System.Speech,
 |---|---|---|---|---|
 | `build_command(culture)` | The PowerShell command that speaks stdin text with a voice of that language. | str, e.g. `"en-US"` | list of str | `_start_chain`, tests |
 | `installed_cultures()` | Languages of the installed Windows voices. | none | set of str | `Speaker.__init__` |
-| `class Speaker` | Detects voices; `enabled` / `malayalam` say what is possible. | none | object | `app.run`, `__main__`, tests |
-| `Speaker.say(english, malayalam)` | Starts speaking without blocking; ignored while already speaking. | str, str | bool (started or not) | `app.run` (key `t`), tests |
+| `class Speaker` | Detects voices; `enabled` / `malayalam` say what is possible. | none | object | `app.run`, `web_app.main`, `__main__`, tests |
+| `Speaker.say(english, malayalam)` | Starts speaking without blocking; ignored while already speaking. | str, str | bool (started or not) | `app.run` (key `t`), `web_app.main` (Speak), tests |
 | `Speaker.is_busy()` | True while still speaking. | none | bool | `say`, tests |
 | `Speaker.stop()` | Stops speaking (when the app quits). | none | none | `app.run` |
 | `_start_chain(jobs)` | Runs the languages one after another in a background process. | list of (culture, text) | `subprocess.Popen` | `Speaker.say` |

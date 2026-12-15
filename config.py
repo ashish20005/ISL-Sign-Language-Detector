@@ -65,6 +65,28 @@ EARLY_STOP_PATIENCE = 20                  # stop after this many epochs without 
 LEARNING_RATE = 1e-3
 DROPOUT = 0.3
 
+# ---------------------------------------------------------------- fingerspelling (static images)
+# A second, separate model for single-image hand shapes: ISL letters A-Z and
+# digits 1-9 (src/train_letters.py). It does not replace the LSTM above.
+# Each image becomes ONE 126-number vector, made by the same LandmarkExtractor.
+LETTERS_IMAGES_DIR = RAW_DIR / "isl_letters"        # default; one sub-folder per letter
+LETTERS_CACHE_DIR = ROOT_DIR / "data_letters"       # landmarks extracted from the images
+LETTERS_MODEL_PATH = MODELS_DIR / "isl_letters.keras"
+LETTERS_LABELS_PATH = MODELS_DIR / "letters_labels.json"
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
+LETTERS_EPOCHS = 100
+LETTERS_BATCH_SIZE = 128
+LETTERS_AUGMENT_COPIES = 1                # extra augmented copies per training image
+
+# Spelling live (src/speller.py, "Spell" mode of the website)
+SPELL_THRESHOLD = 0.9                     # min probability to count a letter
+LETTER_HOLD_SECONDS = 0.8                 # hold a letter this long to add it
+WORD_GAP_SECONDS = 1.0                    # hands out of view this long = end of word
+# Hands out of view at least this long = "hand lowered" (lets a letter be
+# repeated). Shorter gaps are MediaPipe briefly losing the hand and are ignored,
+# otherwise a held letter would be added twice.
+RELEASE_SECONDS = 0.25
+
 # ---------------------------------------------------------------- vocabulary
 IDLE_LABEL = "nothing"                    # "no sign" class, never shown
 SIGNS = [
@@ -74,7 +96,14 @@ SIGNS = [
 ]
 
 # ---------------------------------------------------------------- MediaPipe
-MIN_DETECTION_CONFIDENCE = 0.5
+# Hands: how sure MediaPipe must be before it STARTS tracking a new hand.
+# 0.5 (the default) also "found" hands on the lips and face (a mouth can look
+# like a palm). Measured on a 20 s webcam clip: 0.5 -> 15 fake hands,
+# 0.65 -> 3, 0.7 -> 0, while every real hand at signing distance was kept.
+# Once a real hand is found, tracking (below) follows it anywhere, also in
+# front of the mouth, so signs made at the face still work.
+MIN_HAND_DETECTION_CONFIDENCE = 0.7
+MIN_DETECTION_CONFIDENCE = 0.5            # body pose (only used if USE_POSE is on)
 MIN_TRACKING_CONFIDENCE = 0.5
 
 # ---------------------------------------------------------------- real-time app
@@ -85,3 +114,17 @@ MAX_SENTENCE_WORDS = 7                    # subtitle shows only the most recent 
 CAMERA_INDEX = 0                          # default webcam
 FRAME_WIDTH = 640
 FRAME_HEIGHT = 480
+
+# ---------------------------------------------------------------- website (src/web_server.py)
+WEB_DIR = ROOT_DIR / "web"                # the SignBridge page: index.html, style.css, app.js
+WEB_HOST = "127.0.0.1"                    # serve only to this computer (the page shows the webcam)
+WEB_PORT = 8000                           # open http://localhost:8000
+JPEG_QUALITY = 80                         # quality of the video frames sent to the page (0-100)
+HISTORY_MAX = 200                         # signs kept in the session history
+
+# Session recordings: Start Camera on the Translator page records the video
+# (in the browser), Stop Camera saves it here with the translations made
+# during it. Personal videos: the folder is never committed (see .gitignore).
+RECORDINGS_DIR = ROOT_DIR / "recordings"
+MAX_RECORDING_MB = 2000                   # refuse uploads bigger than this
+THUMBNAIL_AFTER_SECONDS = 1.0             # the list picture = the frame after 1 s

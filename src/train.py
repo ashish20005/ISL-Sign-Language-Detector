@@ -92,13 +92,15 @@ def accuracy_by_source(y_true, y_pred, paths):
     return result
 
 
-def save_plots(history, reports_dir):
+def save_plots(history, reports_dir, prefix=""):
     """
     Save training-curve images.
 
     Args:
         history: dict from keras History.history (accuracy, val_accuracy, loss, val_loss).
         reports_dir: folder to write accuracy.png and loss.png into.
+        prefix: added to the file names, e.g. "letters_" -> letters_accuracy.png,
+            so a second model does not overwrite the LSTM's plots.
     Returns:
         list of the two saved Paths.
     """
@@ -119,7 +121,7 @@ def save_plots(history, reports_dir):
         ax.legend()
         ax.grid(alpha=0.3)
         fig.tight_layout()
-        path = reports_dir / f"{metric}.png"
+        path = reports_dir / f"{prefix}{metric}.png"
         fig.savefig(path, dpi=120)
         plt.close(fig)
         saved.append(path)

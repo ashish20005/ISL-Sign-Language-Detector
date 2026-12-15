@@ -83,3 +83,10 @@ def test_hands_detected_count():
     assert LandmarkExtractor.hands_detected(build_feature_vector(hand, None)) == 1
     assert LandmarkExtractor.hands_detected(build_feature_vector(None, hand)) == 1
     assert LandmarkExtractor.hands_detected(build_feature_vector(hand, hand)) == 2
+
+
+def test_hand_detection_is_strict_enough_to_ignore_lips():
+    # 0.5 detected the lips/face as a hand on a real webcam clip; 0.7 removed
+    # every fake hand and kept the real ones (see config.py). Don't lower it.
+    import config
+    assert config.MIN_HAND_DETECTION_CONFIDENCE >= 0.7

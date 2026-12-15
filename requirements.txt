@@ -12,3 +12,4 @@ Pillow==13.0.0
 scikit-learn==1.9.1
 matplotlib==3.11.2
 pytest==9.1.1
+streamlit==1.60.0          # web version (src/web_app.py); newer needs protobuf>=5, which MediaPipe 0.10.21 can't use

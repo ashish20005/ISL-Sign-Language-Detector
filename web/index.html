@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<!--
+  SignBridge: the page of the ISL translator website.
+  It only DISPLAYS results; the webcam, MediaPipe and the LSTM run in Python
+  (src/web_server.py). Pages: Home, Translator, History, About (switched by
+  the #hash in the address, see app.js). Works fully offline: no CDN, no web fonts.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SignBridge · ISL Translator</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Ctext x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='Segoe UI,Arial'%3ES%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ================================================================ header -->
+<header class="topbar">
+  <a class="brand" href="#home">
+    <span class="brand-logo"><i data-icon="hand"></i></span>
+    <span>
+      <strong>SignBridge</strong>
+      <small>Breaking Communication Barriers</small>
+    </span>
+  </a>
+  <nav class="nav">
+    <a href="#home" data-route="home">Home</a>
+    <a href="#translator" data-route="translator">Translator</a>
+    <a href="#record" data-route="record">Record</a>
+    <a href="#history" data-route="history">History</a>
+    <a href="#about" data-route="about">About</a>
+  </nav>
+  <span class="pill" id="model-pill"><span class="dot"></span><span id="model-pill-text">Connecting…</span></span>
+</header>
+
+<div class="offline-banner" id="offline-banner" hidden>
+  Lost connection to the translator. Is <code>src/web_server.py</code> still running?
+</div>
+
+<main>
+<!-- ================================================================ home -->
+<section class="page page-home" data-page="home">
+  <div class="hero">
+    <div class="hero-text">
+      <h1>Indian Sign Language,<br>in English and <span lang="ml" class="ml">മലയാളം</span></h1>
+      <p>Indian Sign Language (ISL) is the main language of the deaf community in India.
+        Meaning is carried by hand shape, position, orientation and movement, along with
+        facial expression and posture.</p>
+      <p>Most hearing people don't know ISL, so communication in daily life, school and
+        healthcare often depends on an interpreter. SignBridge shows what a signer means as
+        text in both English and Malayalam, so everyone in the conversation can follow.</p>
+      <div class="feature-row">
+        <div class="feature"><i data-icon="languages"></i>Two languages at once</div>
+        <div class="feature"><i data-icon="wifi-off"></i>Runs fully offline</div>
+        <div class="feature"><i data-icon="shield-check"></i>Isolated signs, not full sentences</div>
+      </div>
+    </div>
+    <div class="card how">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li><span class="step-icon"><i data-icon="camera"></i></span>
+          <div><strong>1. Webcam</strong><p>A standard webcam watches the signer. No special hardware.</p></div></li>
+        <li><span class="step-icon"><i data-icon="hand"></i></span>
+          <div><strong>2. Hand landmarks</strong><p>MediaPipe finds 21 points on each hand in every frame.</p></div></li>
+        <li><span class="step-icon"><i data-icon="scan-search"></i></span>
+          <div><strong>3. Sign recognition</strong><p>An LSTM model reads the last 30 frames of those points to identify the sign.</p></div></li>
+        <li><span class="step-icon"><i data-icon="book"></i></span>
+          <div><strong>4. Dictionary</strong><p>A local dictionary supplies the English and Malayalam text.</p></div></li>
+      </ol>
+      <p class="how-note" id="how-note">Checking whether a trained model is loaded…</p>
+    </div>
+  </div>
+  <div class="continue-wrap">
+    <a class="continue" href="#translator">Press any key to continue</a>
+  </div>
+</section>
+
+<!-- ================================================================ translator -->
+<section class="page page-translator" data-page="translator" hidden>
+  <div class="page-head">
+    <h1>Translator</h1>
+    <button class="btn btn-outline" data-action="reset"><i data-icon="rotate-ccw"></i>Reset all</button>
+  </div>
+
+  <div class="translator-grid">
+    <!-- history sidebar -->
+    <aside class="card history-card">
+      <div class="card-head">
+        <span class="head-icon"><i data-icon="history"></i></span>
+        <div class="head-text"><h2>History</h2><small id="history-count">No recordings yet</small></div>
+      </div>
+      <!-- the session being recorded right now (live text) -->
+      <div class="rec-live" id="rec-live" hidden>
+        <div class="rec-live-top"><span class="dot"></span><span class="rec-live-name" id="rec-live-name">Recording</span><span id="rec-live-time">00:00</span></div>
+        <p id="rec-live-text"></p>
+      </div>
+      <!-- saved recordings: click one to watch it with its translations -->
+      <div class="history-list" id="history-side"></div>
+    </aside>
+
+    <div class="main-col">
+      <!-- live detection -->
+      <section class="card">
+        <div class="card-head">
+          <span class="head-icon"><i data-icon="camera"></i></span>
+          <div class="head-text"><h2>Live Sign Detection</h2></div>
+          <button class="btn btn-dark btn-sm" id="fullscreen-btn"><i data-icon="maximize"></i>Full screen</button>
+          <span class="pill" id="camera-pill"><span class="dot"></span><span>Camera off</span></span>
+        </div>
+
+        <div class="stage" id="stage">
+          <canvas id="video" data-video aria-label="Webcam view with hand landmarks" hidden></canvas>
+          <div class="stage-frame"></div>
+          <span class="live-badge" data-live-badge><span class="dot"></span>LIVE</span>
+          <span class="rec-timer" id="rec-timer" hidden><span class="dot"></span><span id="rec-timer-text">REC 00:00</span></span>
+          <div class="stage-hint" data-stage-hint>Press Start Camera to begin</div>
+
+          <!-- Spell mode: the spelled text as a subtitle at the bottom of the video -->
+          <div class="spell-bar" id="spell-bar" hidden>
+            <span class="spell-letter" id="spell-letter" hidden>
+              <strong id="spell-letter-text"></strong>
+              <span class="spell-progress"><span id="spell-progress-fill"></span></span>
+            </span>
+            <p class="spell-text"><span id="spell-done"></span><span class="spell-cur" id="spell-cur"></span><span class="caret"></span></p>
+          </div>
+
+          <!-- only visible in full-screen mode -->
+          <div class="full-only full-badges">
+            <span class="pill pill-demo" data-demo-only>Demo mode</span>
+            <span class="pill pill-status" data-status-pill><span class="dot"></span><span data-status-text>Camera off</span></span>
+          </div>
+          <div class="full-only full-caption" id="full-caption"></div>
+          <div class="full-only toolbar">
+            <button class="tb tb-primary" id="tb-camera" title="Start / stop camera"><i data-icon="camera"></i></button>
+            <button class="tb tb-primary" id="tb-translate" title="Start / stop translation"><i data-icon="square"></i></button>
+            <div class="seg seg-dark" data-lang-switch>
+              <button data-lang="en">English</button>
+              <button data-lang="ml" lang="ml">മലയാളം</button>
+            </div>
+            <button class="tb" data-copy title="Copy"><i data-icon="copy"></i></button>
+            <button class="tb" data-action="speak" data-speak title="Speak"><i data-icon="volume"></i></button>
+            <button class="tb" data-action="clear" title="Clear"><i data-icon="eraser"></i></button>
+            <button class="tb" data-action="simulate" data-demo-only title="Simulate a sign (demo data)"><i data-icon="sparkles"></i></button>
+            <button class="tb tb-danger" id="tb-exit" title="Exit full screen"><i data-icon="minimize"></i></button>
+          </div>
+        </div>
+
+        <div class="seg mode-seg" data-mode-switch>
+          <button data-mode="spell"><i data-icon="type"></i>Spell letters (A–Z, 1–9)</button>
+          <button data-mode="words"><i data-icon="hand"></i>Sign words</button>
+        </div>
+
+        <div class="status-row">
+          <span><i data-icon="hand"></i>Gesture status</span>
+          <span class="pill pill-status" data-status-pill><span class="dot"></span><span data-status-text>Camera off</span></span>
+        </div>
+
+        <div class="control-row">
+          <button class="btn btn-primary" id="start-camera"><i data-icon="camera"></i>Start Camera</button>
+          <button class="btn btn-outline" id="stop-camera"><i data-icon="camera-off"></i>Stop Camera</button>
+          <button class="btn btn-danger" id="toggle-translate"><i data-icon="square"></i><span>Stop Translation</span></button>
+          <button class="btn btn-outline" data-action="clear"><i data-icon="eraser"></i>Clear</button>
+        </div>
+        <div class="control-row control-row-2" data-spell-only>
+          <button class="btn btn-outline" data-action="spell/space"><i data-icon="space"></i>Space (end word)</button>
+          <button class="btn btn-outline" data-action="spell/backspace"><i data-icon="backspace"></i>Backspace</button>
+        </div>
+        <p class="hint" data-spell-only><i data-icon="type"></i>Hold a letter still for about a second to add it.
+          Lower your hands for 1 s to end the word; lower them briefly to repeat a letter.
+          Keyboard: Space and Backspace work too.</p>
+        <p class="hint"><i data-icon="languages"></i>Switching language never restarts the camera.
+          <span class="fps-text" data-fps></span></p>
+        <p class="error-text" id="camera-error" hidden></p>
+      </section>
+
+      <!-- translation output -->
+      <section class="card">
+        <div class="card-head">
+          <span class="head-icon"><i data-icon="languages"></i></span>
+          <div class="head-text"><h2>Translation Output</h2></div>
+        </div>
+
+        <div class="seg seg-big" data-lang-switch>
+          <button data-lang="en"><span class="flag" data-flag="gb"></span>English</button>
+          <button data-lang="ml"><span class="flag" data-flag="in"></span><span lang="ml">മലയാളം</span></button>
+        </div>
+
+        <div class="demo-banner" data-demo-only>
+          <i data-icon="flask"></i>
+          <span><strong>Demo mode.</strong> <span id="demo-text">No sign recognition model is connected. Sentences
+            below are sample data, not real recognition of your gestures.</span></span>
+        </div>
+
+        <div class="output-box"><p id="output-text"></p></div>
+
+        <div class="output-actions">
+          <button class="btn btn-dark" data-copy><i data-icon="copy"></i>Copy</button>
+          <button class="btn btn-primary" data-action="speak" data-speak><i data-icon="volume"></i>Speak</button>
+          <button class="btn btn-outline" data-action="clear"><i data-icon="eraser"></i>Clear</button>
+        </div>
+        <button class="btn btn-dashed" data-action="simulate" data-demo-only><i data-icon="sparkles"></i>Simulate a sign (demo data)</button>
+
+        <div class="detail-grid">
+          <div class="detail"><span><i data-icon="hand"></i>Detected gesture</span><strong id="d-gesture">—</strong></div>
+          <div class="detail"><span><i data-icon="languages"></i>Selected language</span><strong id="d-lang">English</strong></div>
+          <div class="detail"><span><i data-icon="scan-text"></i>Translated sentence</span><strong id="d-sentence">—</strong></div>
+          <div class="detail"><span><i data-icon="gauge"></i>Confidence</span><strong id="d-confidence">—</strong></div>
+        </div>
+        <div class="status-row">
+          <span>Translation status</span>
+          <span class="pill" id="translation-pill"><span class="dot"></span><span>—</span></span>
+        </div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ record -->
+<section class="page page-record" data-page="record" hidden>
+  <div class="page-head">
+    <h1>Record training signs</h1>
+    <span class="pill" data-camera-pill><span class="dot"></span><span>Camera off</span></span>
+  </div>
+
+  <div class="record-grid">
+    <section class="card">
+      <div class="card-head">
+        <span class="head-icon"><i data-icon="camera"></i></span>
+        <div class="head-text"><h2>Live camera</h2></div>
+      </div>
+      <div class="stage" id="rec-stage">
+        <canvas data-video aria-label="Webcam view with hand landmarks" hidden></canvas>
+        <div class="stage-frame"></div>
+        <span class="live-badge" data-live-badge><span class="dot"></span>LIVE</span>
+        <div class="stage-hint" data-stage-hint>Press Start Camera to begin</div>
+        <!-- countdown / recording display, drawn over the video -->
+        <div class="rec-overlay" id="rec-overlay" hidden>
+          <div class="rec-title" id="rec-title"></div>
+          <div class="rec-ml" id="rec-ml" lang="ml"></div>
+          <div class="rec-big" id="rec-big"></div>
+          <div class="rec-bar"><span id="rec-bar-fill"></span></div>
+          <div class="rec-sub" id="rec-sub"></div>
+        </div>
+      </div>
+      <div class="status-row">
+        <span><i data-icon="hand"></i>Hands in view</span>
+        <span class="pill" id="rec-hands-pill"><span class="dot"></span><span>—</span></span>
+      </div>
+      <div class="control-row control-row-2">
+        <button class="btn btn-outline" data-camera-start><i data-icon="camera"></i>Start Camera</button>
+        <button class="btn btn-outline" data-camera-stop><i data-icon="camera-off"></i>Stop Camera</button>
+      </div>
+      <p class="hint"><span class="fps-text" data-fps></span></p>
+    </section>
+
+    <section class="card rec-controls">
+      <div class="card-head">
+        <span class="head-icon"><i data-icon="record"></i></span>
+        <div class="head-text"><h2>Recording</h2><small>Saved to <code>data/&lt;sign&gt;/</code> for <code>train.py</code></small></div>
+      </div>
+      <label class="field">Sign
+        <select id="rec-sign"></select>
+      </label>
+      <label class="field">Samples to record now
+        <input id="rec-count" type="number" min="1" max="200" value="30">
+      </label>
+      <div class="rec-buttons">
+        <button class="btn btn-primary" id="rec-start"><i data-icon="record"></i>Start recording</button>
+        <button class="btn btn-danger" id="rec-stop"><i data-icon="square"></i>Stop</button>
+      </div>
+      <button class="btn btn-outline rec-undo" id="rec-undo"><i data-icon="rotate-ccw"></i>Undo last sample</button>
+      <p class="rec-message" id="rec-message" role="status"></p>
+      <div class="rec-tips">
+        <strong>For good samples</strong>
+        <ul>
+          <li>Sit about an arm's length back: head, chest and both hands in the frame.</li>
+          <li>Light on your hands; avoid a bright window behind you.</li>
+          <li>Do the whole sign during the red <b>REC</b> bar (about 1 second).</li>
+          <li>Vary it a little between samples: position, speed, slight angle.</li>
+          <li>For <b>nothing</b>: hands down, resting, or random small movements.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <section class="card rec-table-card">
+    <div class="card-head">
+      <span class="head-icon"><i data-icon="book"></i></span>
+      <div class="head-text"><h2>Samples per sign</h2><small id="rec-total"></small></div>
+    </div>
+    <div class="rec-table" id="rec-table"></div>
+    <p class="hint rec-train-hint"><i data-icon="sparkles"></i>When every sign has enough samples, train the model:
+      <code>.venv\Scripts\python src\train.py</code>, then restart this website.</p>
+  </section>
+</section>
+
+<!-- ================================================================ history -->
+<section class="page page-narrow" data-page="history" hidden>
+  <div class="page-head">
+    <h1>History</h1>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <span class="head-icon"><i data-icon="video"></i></span>
+      <div class="head-text"><h2>Recordings</h2><small id="recordings-count"></small></div>
+    </div>
+    <div class="rec-grid" id="recordings-full"></div>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <span class="head-icon"><i data-icon="history"></i></span>
+      <div class="head-text"><h2>Translated signs</h2><small>Since the server started</small></div>
+      <div class="head-actions">
+        <button class="btn btn-outline btn-sm" id="copy-all"><i data-icon="copy"></i>Copy all</button>
+        <button class="btn btn-outline btn-sm" id="download"><i data-icon="download"></i>Download .txt</button>
+        <button class="btn btn-outline btn-sm btn-danger-outline" data-action="history/clear"><i data-icon="trash"></i>Clear</button>
+      </div>
+    </div>
+    <input class="search" id="history-search" type="search" placeholder="Search English or Malayalam…">
+    <div class="history-table" id="history-full"></div>
+  </div>
+</section>
+
+<!-- ================================================================ about -->
+<section class="page page-narrow" data-page="about" hidden>
+  <div class="page-head"><h1>About SignBridge</h1></div>
+
+  <div class="card prose">
+    <h2>The project</h2>
+    <p>SignBridge is a real-time translator from Indian Sign Language (ISL) to English and
+      Malayalam text. It needs only a normal webcam and runs entirely on this computer: no
+      internet connection, no cloud service, no GPU.</p>
+    <p>It recognises <strong>isolated signs</strong> (one word or phrase at a time) and joins
+      them into a running sentence. It does not yet understand full ISL grammar.</p>
+  </div>
+
+  <div class="card prose">
+    <h2>Pipeline</h2>
+    <ol class="pipeline">
+      <li><strong>Capture</strong> — OpenCV reads the webcam (mirrored, 640×480).</li>
+      <li><strong>Landmarks</strong> — MediaPipe Hands gives 21 points × (x, y, z) per hand: 126 numbers per frame.</li>
+      <li><strong>Recognition</strong> — a Keras LSTM looks at the last 30 frames and outputs a probability for every sign.</li>
+      <li><strong>Smoothing</strong> — a sign is accepted only if it is confident (≥ 80%) for several predictions in a row.</li>
+      <li><strong>Mapping</strong> — <code>signs.json</code> gives the English and Malayalam text.</li>
+      <li><strong>Display</strong> — this page, served by <code>src/web_server.py</code>.</li>
+    </ol>
+  </div>
+
+  <div class="card prose">
+    <h2>Vocabulary</h2>
+    <div class="vocab" id="vocab"></div>
+  </div>
+
+  <div class="card prose">
+    <h2>Team</h2>
+    <p>Final-year B.Tech project, Department of Information Technology, Rajagiri School of
+      Engineering &amp; Technology (RSET).</p>
+    <ul class="team">
+      <li>Abel Philip Thomas</li><li>Kevin George</li>
+      <li>Ashish Mathew Joemon</li><li>Gokul Sreejit</li>
+    </ul>
+    <p>Guide: <strong>Dr Saritha S</strong></p>
+  </div>
+</section>
+</main>
+
+<footer class="footer">SignBridge · Bilingual ISL Translator · runs offline on this computer</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- ================================================================ name of a new translation -->
+<dialog class="name-dialog" id="name-dialog" aria-labelledby="name-title">
+  <form method="dialog" id="name-form">
+    <h2 id="name-title">Name this translation</h2>
+    <p>It is saved under this name in the History list. A new translation always starts empty.</p>
+    <input id="session-name" type="text" maxlength="60" autocomplete="off" required
+           placeholder="e.g. Doctor visit" aria-label="Name of the translation">
+    <p class="error-text" id="name-error" hidden></p>
+    <div class="name-actions">
+      <button class="btn btn-outline" type="button" id="name-cancel">Cancel</button>
+      <button class="btn btn-primary" type="submit" value="ok"><i data-icon="play"></i>Start</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ================================================================ recording player -->
+<dialog class="player" id="player" aria-labelledby="player-title">
+  <div class="player-head">
+    <div class="head-text"><h2 id="player-title">Recording</h2><small id="player-meta"></small></div>
+    <button class="icon-btn" id="player-close" title="Close" aria-label="Close"><i data-icon="x"></i></button>
+  </div>
+  <div class="player-body">
+    <div class="player-video">
+      <video id="player-video" controls playsinline preload="metadata"></video>
+      <p class="player-caption" id="player-caption"></p>
+    </div>
+    <div class="player-side">
+      <div class="seg seg-small" data-lang-switch>
+        <button data-lang="en"><span class="flag" data-flag="gb"></span>English</button>
+        <button data-lang="ml"><span class="flag" data-flag="in"></span><span lang="ml">മലയാളം</span></button>
+      </div>
+      <h3>Translations <small>(click one to jump to it)</small></h3>
+      <ol class="player-items" id="player-items"></ol>
+      <h3>Full text</h3>
+      <div class="player-text"><span class="flag" data-flag="gb"></span><p id="player-en"></p></div>
+      <div class="player-text"><span class="flag" data-flag="in"></span><p id="player-ml" lang="ml"></p></div>
+      <div class="player-actions">
+        <button class="btn btn-dark btn-sm" id="player-copy"><i data-icon="copy"></i>Copy text</button>
+        <a class="btn btn-outline btn-sm" id="player-download" href="#" download><i data-icon="download"></i>Download</a>
+        <button class="btn btn-outline btn-sm btn-danger-outline" id="player-delete"><i data-icon="trash"></i>Delete</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -166,7 +166,8 @@ class LandmarkExtractor:
             static_image_mode=static_image_mode,
             max_num_hands=2,
             model_complexity=1,
-            min_detection_confidence=config.MIN_DETECTION_CONFIDENCE,
+            # 0.7, not 0.5: stops lips/face being detected as a hand (see config.py)
+            min_detection_confidence=config.MIN_HAND_DETECTION_CONFIDENCE,
             min_tracking_confidence=config.MIN_TRACKING_CONFIDENCE,
         )
         self._pose = None

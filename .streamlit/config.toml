@@ -1,0 +1,10 @@
+# Settings for the web version (src/web_app.py).
+# headless: don't ask for an email on first run; open http://localhost:8501 yourself.
+# address: serve only to this computer, not the local network (the page shows the webcam).
+# gatherUsageStats: no usage data sent anywhere (the project is fully offline).
+[server]
+headless = true
+address = "localhost"
+
+[browser]
+gatherUsageStats = false
