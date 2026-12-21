@@ -274,16 +274,18 @@ function render() {
   // LLM (src/llm.py): show the raw words under the sentence, so nothing it
   // changed is hidden, and a one-line status of the language model.
   const signed = $("#output-signed");
-  const rewritten = lang === "en" && s.signed && s.english !== s.signed;
+  const raw = lang === "ml" ? s.signed_ml : s.signed;   // the raw words in the chosen language
+  const rewritten = !!raw && text !== raw;
   signed.hidden = !rewritten;
-  signed.textContent = rewritten ? `Signed: ${s.signed}` : "";
+  signed.lang = lang;
+  signed.textContent = rewritten ? `Signed: ${raw}` : "";
   const note = $("#llm-note");
   const llm = s.llm || { state: "off" };
   note.textContent = {
     off: "",
     unavailable: `Sentence AI off: ${llm.message} (showing the raw words).`,
     busy: `Sentence AI (${llm.model}): writing the sentence…`,
-    ready: `Sentence AI (${llm.model}) on: the English sentence is written by the local LLM.`,
+    ready: `Sentence AI (${llm.model}) on: the English and Malayalam sentences are written by the local LLM.`,
   }[llm.state] || "";
   note.classList.toggle("warn", llm.state === "unavailable");
   $("#full-caption").textContent = spelling ? "" : text;   // Spell mode uses the spell bar

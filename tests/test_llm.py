@@ -2,14 +2,20 @@
 client stands in for it, and one test uses a closed port to check that a
 missing Ollama is handled."""
 
+import json
 import socket
 import time
 
 import config
-from src.llm import (SYSTEM_PROMPT, WORD_PROMPT, OllamaClient, SentenceRefiner, build_prompt,
-                     clean_reply, system_prompt)
+from src.llm import (ENGLISH, MALAYALAM, PROMPTS, OllamaClient, SentenceRefiner, build_prompt,
+                     parse_reply)
 from src.translator import Translator
 from src.web_server import Engine
+
+
+def reply(en, ml):
+    """The JSON text the model sends back."""
+    return json.dumps({"en": en, "ml": ml}, ensure_ascii=False)
 
 
 class FakeClient:
@@ -28,56 +34,78 @@ class FakeClient:
     def warm_up(self):
         pass
 
-    def generate(self, words):
-        self.calls.append(list(words))
+    def generate(self, words, language=ENGLISH):
+        self.calls.append((list(words), language))
         if self.fail:
             raise OSError("connection refused")
-        return self.answers.get(" ".join(words), "Sentence.")
+        return self.answers.get(" ".join(words), reply("Sentence.", "വാക്യം."))
 
 
-def wait_for(refiner, words, timeout=2.0):
+def wait_for(refiner, words, language=ENGLISH, timeout=2.0):
     """Wait until the background thread has answered (or the time is up)."""
     end = time.time() + timeout
-    while refiner.result(words) is None and time.time() < end:
+    while refiner.result(words, language) is None and time.time() < end:
         time.sleep(0.01)
-    return refiner.result(words)
+    return refiner.result(words, language)
 
 
 # ---------------------------------------------------------------- prompt and reply
 
-def test_build_prompt_is_upper_case_words():
-    assert build_prompt(["Water", "where"]) == "WATER WHERE ->"
+def test_build_prompt():
+    assert build_prompt(["Water", "where"]) == "WATER WHERE ->"          # English: upper case
+    assert build_prompt(["വെള്ളം", "എവിടെ"], MALAYALAM) == "വെള്ളം എവിടെ ->"
 
 
-def test_single_word_gets_the_spelling_prompt():
-    assert system_prompt(["WATR"]) == WORD_PROMPT and build_prompt(["watr"]) == "WATR"
-    assert system_prompt(["WATER", "WHERE"]) == SYSTEM_PROMPT
+def test_one_prompt_per_input_language():
+    assert set(PROMPTS) == {ENGLISH, MALAYALAM}
+    assert "Malayalam" in PROMPTS[ENGLISH] and "chandrakkala" in PROMPTS[MALAYALAM]
 
 
-def test_clean_reply_strips_quotes_prefix_and_extra_lines():
-    assert clean_reply('"Where is the water?"\nExplanation: ...', ["W", "W"]) == "Where is the water?"
-    assert clean_reply("Sentence: I need a doctor.", ["ME", "DOCTOR", "NEED"]) == "I need a doctor."
-    assert clean_reply("WATER WHERE -> Where is the water?", ["WATER", "WHERE"]) == "Where is the water?"
-    assert clean_reply("<think>hmm</think>Hello.", ["HELO"]) == "Hello."
+def test_parse_reply_gives_both_sentences():
+    assert parse_reply(reply("Where is the water?", "വെള്ളം എവിടെയാണ്?"), ["W", "W"]) == {
+        "en": "Where is the water?", "ml": "വെള്ളം എവിടെയാണ്?"}
 
 
-def test_clean_reply_rejects_empty_and_too_long():
-    assert clean_reply("   \n ", ["HELLO"]) is None
+def test_parse_reply_cleans_fields():
+    text = reply('"Sentence: I need a doctor."\nExplanation: ...', "എനിക്ക് ഡോക്ടറെ വേണം.")
+    assert parse_reply(text, ["ME", "DOCTOR", "NEED"])["en"] == "I need a doctor."
+    fenced = "<think>hmm</think>```json\n" + reply("Hello.", "ഹലോ.") + "\n```"
+    assert parse_reply(fenced, ["HELO"]) == {"en": "Hello.", "ml": "ഹലോ."}
+
+
+def test_parse_reply_drops_bad_fields():
+    assert parse_reply(reply("Hello.", "Hello."), ["HELO"]) == {"en": "Hello.", "ml": None}  # not Malayalam
     story = " ".join(["word"] * (2 + config.LLM_EXTRA_WORDS + 1))
-    assert clean_reply(story, ["HELLO"]) is None
+    assert parse_reply(reply(story, "ഹലോ"), ["HELLO"]) == {"en": None, "ml": "ഹലോ"}       # too long
+
+
+def test_parse_reply_rejects_unusable_answers():
+    assert parse_reply("not json", ["HELLO"]) is None
+    assert parse_reply("[1, 2]", ["HELLO"]) is None
+    assert parse_reply(reply("", ""), ["HELLO"]) is None
 
 
 # ---------------------------------------------------------------- SentenceRefiner
 
-def test_refiner_gives_the_sentence_in_the_background():
-    client = FakeClient({"WATR WHERE": "Where is the water?"})
+def test_refiner_gives_the_sentences_in_the_background():
+    client = FakeClient({"WATR WHERE": reply("Where is the water?", "വെള്ളം എവിടെയാണ്?")})
     refiner = SentenceRefiner(client)
     assert refiner.start() == "fake-model ready"
     refiner.request(["WATR", "WHERE"])
-    assert wait_for(refiner, ["WATR", "WHERE"]) == "Where is the water?"
+    assert wait_for(refiner, ["WATR", "WHERE"]) == {"en": "Where is the water?",
+                                                     "ml": "വെള്ളം എവിടെയാണ്?"}
     refiner.request(["WATR", "WHERE"])                 # already known: not asked again
     time.sleep(0.05)
-    assert client.calls == [["WATR", "WHERE"]]
+    assert client.calls == [(["WATR", "WHERE"], ENGLISH)]
+
+
+def test_refiner_keeps_languages_apart():
+    client = FakeClient({"അമമ": reply("Mother", "അമ്മ")})
+    refiner = SentenceRefiner(client)
+    refiner.start()
+    assert refiner.refine_now(["അമമ"], MALAYALAM) == {"en": "Mother", "ml": "അമ്മ"}
+    assert refiner.result(["അമമ"], ENGLISH) is None    # a different request
+    assert client.calls == [(["അമമ"], MALAYALAM)]
 
 
 def test_refiner_off_or_unavailable_gives_none():
@@ -101,10 +129,12 @@ def test_refiner_error_keeps_raw_words_and_reports_it():
     assert "LLM error" in refiner.status()["message"]
 
 
-def test_refine_now_waits_for_the_answer():
-    refiner = SentenceRefiner(FakeClient({"HELO": "Hello."}))
+def test_no_words_no_request():
+    client = FakeClient()
+    refiner = SentenceRefiner(client)
     refiner.start()
-    assert refiner.refine_now(["HELO"]) == "Hello."
+    assert refiner.refine_now([]) is None and refiner.refine_now(["  "]) is None
+    assert client.calls == []
 
 
 def test_check_reports_ollama_not_running():
@@ -117,8 +147,8 @@ def test_check_reports_ollama_not_running():
 
 # ---------------------------------------------------------------- the website engine
 
-def test_engine_shows_llm_sentence_and_raw_words(tmp_path):
-    refiner = SentenceRefiner(FakeClient({"Hello": "Hello there."}))
+def test_engine_shows_llm_sentences_and_raw_words(tmp_path):
+    refiner = SentenceRefiner(FakeClient({"Hello": reply("Hello there.", "ഹലോ, സുഹൃത്തേ.")}))
     refiner.start()
     engine = Engine(None, config.SIGNS, Translator(), None, data_dir=tmp_path,
                     recordings_dir=tmp_path / "recordings", refiner=refiner)
@@ -126,9 +156,21 @@ def test_engine_shows_llm_sentence_and_raw_words(tmp_path):
     engine.snapshot()                                  # sends the request
     wait_for(refiner, ["Hello"])
     s = engine.snapshot()
-    assert s["english"] == "Hello there." and s["signed"] == "Hello"
-    assert s["malayalam"] == "നമസ്കാരം"                 # Malayalam unchanged (signs.json)
+    assert s["english"] == "Hello there." and s["malayalam"] == "ഹലോ, സുഹൃത്തേ."
+    assert s["signed"] == "Hello" and s["signed_ml"] == "നമസ്കാരം"   # raw words kept
     assert s["llm"]["state"] in ("ready", "busy")
+
+
+def test_engine_keeps_raw_malayalam_if_llm_gives_none(tmp_path):
+    refiner = SentenceRefiner(FakeClient({"Hello": reply("Hello there.", "Hello")}))
+    refiner.start()
+    engine = Engine(None, config.SIGNS, Translator(), None, data_dir=tmp_path,
+                    recordings_dir=tmp_path / "recordings", refiner=refiner)
+    engine.simulate()
+    engine.snapshot()
+    wait_for(refiner, ["Hello"])
+    s = engine.snapshot()
+    assert s["english"] == "Hello there." and s["malayalam"] == "നമസ്കാരം"
 
 
 def test_engine_without_llm_shows_raw_words(tmp_path):

@@ -1,19 +1,25 @@
 """
-Language stage: turn the recognised words into one natural English sentence.
+Language stage: turn the recognised words into one natural sentence, in
+English AND Malayalam.
 
 Pipeline position:
     Capture -> Landmarks -> Recognition -> Mapping -> [Language (LLM)] -> Display
 
 Why: the models only give raw words. Signs come in ISL order without
-"is / the / a" ("WATER WHERE"), and fingerspelled words can have a wrong
-letter ("WATR"). A local LLM (Gemma 4 E4B, run by Ollama on this computer, so
-it stays offline) fixes the spelling and writes a proper sentence:
+"is / the / a" ("WATER WHERE"), fingerspelled words can have a wrong letter
+("WATR"), and Malayalam letters spelled one by one don't always join into a
+correct word ("അമമ" instead of "അമ്മ"). A local LLM (Gemma 4 E4B, run by
+Ollama on this computer, so it stays offline) fixes the spelling and writes
+a proper sentence in both languages:
 
-    ["HELO", "MY", "NAM", "ABEL"]  ->  "Hello, my name is Abel."
-    ["Water", "Where"]            ->  "Where is the water?"
+    English words  ["HELO", "MY", "NAM", "KEVIN"]
+        -> {"en": "Hello, my name is Kevin.", "ml": "ഹലോ, എൻ്റെ പേര് കെവിൻ."}
+    Malayalam spelling  ["വെളളം", "എവിടെ"]
+        -> {"ml": "വെള്ളം എവിടെയാണ്?", "en": "Where is the water?"}
 
 The LLM is NOT trained; it is used as it is, with the instructions in
-SYSTEM_PROMPT. English only for now (Malayalam still comes from signs.json).
+PROMPTS. It must answer in JSON ({"en": ..., "ml": ...}); Ollama enforces
+that with REPLY_FORMAT.
 
 If Ollama is not running, or the model is not downloaded, nothing breaks:
 the page simply shows the raw words, exactly as before.
@@ -32,84 +38,118 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 import config  # noqa: E402
 
+ENGLISH, MALAYALAM = "english", "malayalam"      # the language of the input words
 
-# The instructions sent with every request. Short examples ("few-shot")
+# The instructions, one per input language. Short examples ("few-shot")
 # show the model exactly what we want back.
-SYSTEM_PROMPT = """You turn the output of an Indian Sign Language (ISL) recogniser into English.
+PROMPTS = {
+    ENGLISH: """You turn the output of an Indian Sign Language (ISL) recogniser into a sentence in English AND Malayalam.
 
-You get a list of words in the order they were signed. Rules:
-1. ISL word order differs from English (often the verb or question word comes last) and has no "is", "the", "a". Reorder the words and add only small grammar words (is, are, the, a, to, my, I, you) to make one natural English sentence.
+You get English words in the order they were signed. Rules:
+1. ISL word order differs from English (often the verb or question word comes last) and has no "is", "the", "a". Reorder the words and add only small grammar words to make one natural sentence.
 2. Some words were fingerspelled letter by letter and may have a wrong, missing or extra letter. Correct them to the closest real English word. A word that looks like a name stays a name.
-3. Do not add any new meaning, facts or words that were not signed.
-4. Keep who does what: "SORRY LATE ME" means "I am sorry I am late", not "you are late".
-5. Reply with the sentence only: no quotes, no explanation.
+3. Do not add any new meaning, facts or words that were not signed. Keep who does what: "SORRY LATE ME" means "I am sorry I am late".
+4. A single word stays a single word: only fix its spelling and translate it.
+5. "ml" is the same meaning in natural, everyday Malayalam, written in Malayalam script.
+6. Reply only with JSON: {"en": "...", "ml": "..."}.
 
 Examples:
-WATER WHERE -> Where is the water?
-HELO MY NAM ABEL -> Hello, my name is Abel.
-ME DOCTOR NEED -> I need a doctor.
-THANK YOU HELP -> Thank you for the help.
-YOU NAME WHAT -> What is your name?"""
+WATER WHERE -> {"en": "Where is the water?", "ml": "വെള്ളം എവിടെയാണ്?"}
+HELO MY NAM ABEL -> {"en": "Hello, my name is Abel.", "ml": "ഹലോ, എന്റെ പേര് ആബേൽ."}
+ME DOCTOR NEED -> {"en": "I need a doctor.", "ml": "എനിക്ക് ഒരു ഡോക്ടറെ വേണം."}
+WATR -> {"en": "Water", "ml": "വെള്ളം"}""",
 
-# A single word needs no sentence, only its spelling fixed. A separate, very
-# simple instruction stops the model from turning "WATR" into a question.
-WORD_PROMPT = """Fix the spelling of this English word, which was fingerspelled in sign language and may have a wrong, missing or extra letter. If it looks like a name, keep it. Reply with the word only."""
+    MALAYALAM: """You turn the output of an Indian Sign Language (ISL) Malayalam fingerspelling recogniser into a sentence in Malayalam AND English.
+
+You get Malayalam words, spelled letter by letter, in the order they were signed. Rules:
+1. A word may have a wrong, missing or extra letter, vowel sign or chandrakkala (for example "അമമ" for "അമ്മ"). Correct it to the closest real Malayalam word. A word that looks like a name stays a name.
+2. ISL word order can differ: reorder the words and add only small grammar endings to make one natural Malayalam sentence.
+3. Do not add any new meaning, facts or words that were not signed.
+4. A single word stays a single word: only fix its spelling and translate it.
+5. "en" is the same meaning in natural English.
+6. Reply only with JSON: {"ml": "...", "en": "..."}.
+
+Examples:
+വെളളം എവിടെ -> {"ml": "വെള്ളം എവിടെയാണ്?", "en": "Where is the water?"}
+എനറെ പേര കെവിൻ -> {"ml": "എന്റെ പേര് കെവിൻ.", "en": "My name is Kevin."}
+അമമ -> {"ml": "അമ്മ", "en": "Mother"}
+നനദി -> {"ml": "നന്ദി", "en": "Thank you"}""",
+}
+
+# Ollama only lets the model write JSON with exactly these two text fields.
+REPLY_FORMAT = {"type": "object",
+                "properties": {"en": {"type": "string"}, "ml": {"type": "string"}},
+                "required": ["en", "ml"]}
+
+MALAYALAM_CHARS = re.compile("[\u0D00-\u0D7F]")   # the Malayalam block of Unicode
 
 
-def system_prompt(words):
-    """
-    The instructions for one request.
-
-    Args:
-        words: recognised words in signing order.
-    Returns:
-        WORD_PROMPT for a single word, else SYSTEM_PROMPT.
-    """
-    return WORD_PROMPT if len(words) == 1 else SYSTEM_PROMPT
-
-
-def build_prompt(words):
+def build_prompt(words, language=ENGLISH):
     """
     The user message for one request.
 
     Args:
         words: recognised words in signing order, e.g. ["Water", "Where"].
+        language: ENGLISH or MALAYALAM (the language of the words).
     Returns:
-        str, e.g. "WATER WHERE ->" (upper case, like the examples), or just
-        the word for a single word.
+        str, e.g. "WATER WHERE ->" (English is upper case, like the examples).
     """
-    text = " ".join(w.upper() for w in words)
-    return text if len(words) == 1 else text + " ->"
+    if language == ENGLISH:
+        words = [w.upper() for w in words]
+    return " ".join(words) + " ->"
 
 
-def clean_reply(text, words):
+def _clean_text(text, words):
     """
-    Make the model's answer safe to show, or reject it.
+    One field of the answer, made safe to show, or None.
 
-    Removes thinking tags, quotes and "Sentence:"-style prefixes, and keeps
-    only the first line. An answer much longer than the input is rejected,
-    because the model has probably added things that were not signed.
-
-    Args:
-        text: raw answer from the model.
-        words: the words that were sent (to judge the length).
-    Returns:
-        the cleaned sentence (str), or None if it is empty or too long.
+    Keeps the first line, removes quotes and "Sentence:"-style prefixes, and
+    rejects an answer much longer than the input (the model has probably
+    added things that were not signed).
     """
-    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL)
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
     if not lines:
         return None
-    sentence = lines[0]
-    sentence = re.sub(r"^(sentence|english|answer|output)\s*:\s*", "", sentence, flags=re.I)
+    quotes = "\"'`“”‘’ "
+    sentence = lines[0].strip(quotes)
+    sentence = re.sub(r"^(sentence|english|malayalam|answer|output)\s*:\s*", "", sentence, flags=re.I)
     sentence = sentence.split("->")[-1].strip()            # model echoed "WORDS -> sentence"
-    sentence = sentence.strip("\"'`“”‘’ ").strip()
+    sentence = sentence.strip(quotes).strip()
     if not sentence:
         return None
     # A few grammar words may be added, but not a whole story.
     if len(sentence.split()) > 2 * len(words) + config.LLM_EXTRA_WORDS:
         return None
     return sentence
+
+
+def parse_reply(text, words):
+    """
+    Read the model's JSON answer and make both sentences safe to show.
+
+    Args:
+        text: raw answer from the model, e.g. '{"en": "...", "ml": "..."}'.
+        words: the words that were sent (to judge the length).
+    Returns:
+        {"en": str or None, "ml": str or None}: a field is None when it is
+        empty, too long, or (for "ml") not written in Malayalam script.
+        None when the answer is not JSON or both fields are unusable.
+    """
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
+    text = re.sub(r"^```(json)?|```$", "", text).strip()   # a ```json fence, just in case
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    english = _clean_text(data.get("en"), words)
+    malayalam = _clean_text(data.get("ml"), words)
+    if malayalam is not None and not MALAYALAM_CHARS.search(malayalam):
+        malayalam = None                                    # not Malayalam script
+    if english is None and malayalam is None:
+        return None
+    return {"en": english, "ml": malayalam}
 
 
 class OllamaClient:
@@ -159,23 +199,25 @@ class OllamaClient:
         self._post("/api/generate", {"model": self.model,
                                      "keep_alive": config.LLM_KEEP_ALIVE}, self.timeout)
 
-    def generate(self, words):
+    def generate(self, words, language=ENGLISH):
         """
-        Ask the model for the sentence.
+        Ask the model for the two sentences.
 
         Args:
             words: recognised words in signing order.
+            language: ENGLISH or MALAYALAM (the language of the words).
         Returns:
-            the model's raw answer (str).
+            the model's raw answer (str, JSON text).
         Raises:
             OSError / ValueError when Ollama cannot be reached or answers badly.
         """
         body = {
             "model": self.model,
-            "messages": [{"role": "system", "content": system_prompt(words)},
-                         {"role": "user", "content": build_prompt(words)}],
+            "messages": [{"role": "system", "content": PROMPTS[language]},
+                         {"role": "user", "content": build_prompt(words, language)}],
             "stream": False,
             "think": False,                       # no "thinking" step: faster answers
+            "format": REPLY_FORMAT,               # the answer must be {"en": ..., "ml": ...}
             "keep_alive": config.LLM_KEEP_ALIVE,  # keep the model loaded between sentences
             "options": {"temperature": config.LLM_TEMPERATURE,
                         "num_predict": config.LLM_MAX_TOKENS},
@@ -188,11 +230,12 @@ class SentenceRefiner:
     Runs the LLM in a background thread, so the camera loop never waits.
 
     How it is used (by the website Engine and by app.py):
-      * request(words) whenever the words may have changed. Cheap: it only
-        notes the newest words. If the LLM is busy, only the NEWEST words are
-        sent next; older ones are skipped.
-      * result(words) gives the sentence for exactly these words, or None
-        while it is not ready (then the caller shows the raw words).
+      * request(words, language) whenever the words may have changed. Cheap:
+        it only notes the newest words. If the LLM is busy, only the NEWEST
+        words are sent next; older ones are skipped.
+      * result(words, language) gives {"en": ..., "ml": ...} for exactly
+        these words, or None while it is not ready (then the caller shows
+        the raw words). A field can also be None (that language failed).
     """
 
     def __init__(self, client=None, enabled=config.LLM_ENABLED):
@@ -206,8 +249,8 @@ class SentenceRefiner:
         self.ready = False                 # set by start() after the check
         self.message = "LLM off" if not enabled else "Not started"
         self.busy = False
-        self._cache = {}                   # (words) -> sentence, or None if rejected
-        self._pending = None               # newest words waiting to be sent
+        self._cache = {}                   # key -> {"en", "ml"}, or None if rejected
+        self._pending = None               # newest key waiting to be sent
         self._wake = threading.Condition()
         self._thread = None
 
@@ -227,47 +270,48 @@ class SentenceRefiner:
         return self.message
 
     @staticmethod
-    def _key(words):
-        """Words -> a hashable key for the cache."""
-        return tuple(w.strip() for w in words if w and w.strip())
+    def _key(words, language):
+        """(language, words) -> a hashable key for the cache."""
+        return (language,) + tuple(w.strip() for w in words if w and w.strip())
 
-    def request(self, words):
+    def request(self, words, language=ENGLISH):
         """
-        Ask for the sentence of these words (does not wait).
+        Ask for the sentences of these words (does not wait).
 
         Args:
             words: recognised words in signing order.
+            language: ENGLISH or MALAYALAM (the language of the words).
         """
-        key = self._key(words)
-        if not (self.ready and key) or key in self._cache:
+        key = self._key(words, language)
+        if not (self.ready and len(key) > 1) or key in self._cache:
             return
         with self._wake:
             self._pending = key
             self._wake.notify()
 
-    def result(self, words):
+    def result(self, words, language=ENGLISH):
         """
-        The finished sentence for these words.
+        The finished sentences for these words.
 
         Args:
-            words: the same words that were passed to request().
+            words, language: the same as passed to request().
         Returns:
-            the sentence (str), or None when it is not ready, was rejected,
-            or the LLM is off.
+            {"en": str or None, "ml": str or None}, or None when it is not
+            ready, was rejected, or the LLM is off.
         """
-        return self._cache.get(self._key(words))
+        return self._cache.get(self._key(words, language))
 
-    def refine_now(self, words):
+    def refine_now(self, words, language=ENGLISH):
         """
-        Get the sentence and WAIT for it (used when a recording is saved).
+        Get the sentences and WAIT for them (used when a recording is saved).
 
         Args:
-            words: recognised words in signing order.
+            words, language: as for request().
         Returns:
-            the sentence, or None if the LLM is off or failed.
+            {"en": ..., "ml": ...}, or None if the LLM is off or failed.
         """
-        key = self._key(words)
-        if not (self.ready and key):
+        key = self._key(words, language)
+        if not (self.ready and len(key) > 1):
             return None
         if key not in self._cache:
             self._ask(key)
@@ -293,8 +337,9 @@ class SentenceRefiner:
         """Send one request to the LLM and store the answer in the cache."""
         if len(self._cache) > config.LLM_CACHE_SIZE:      # keep memory small
             self._cache.clear()
+        language, words = key[0], list(key[1:])
         try:
-            self._cache[key] = clean_reply(self.client.generate(list(key)), key)
+            self._cache[key] = parse_reply(self.client.generate(words, language), words)
         except (OSError, ValueError, KeyError) as error:   # Ollama stopped, timeout, bad answer
             self.message = f"LLM error: {error}"
             return

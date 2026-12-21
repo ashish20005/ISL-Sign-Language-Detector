@@ -755,18 +755,21 @@ def test_only_malayalam_model_starts_with_malayalam(tmp_path):
     assert s["mode"] == "spell" and s["letters_language"] == "malayalam" and not s["demo"]
 
 
-def test_malayalam_spelling_skips_the_llm(ml_engine):
+def test_malayalam_spelling_sends_malayalam_words_to_the_llm(ml_engine):
     class Refiner:
         asked = []
-        def request(self, words): self.asked.append(list(words))
-        def result(self, words): return "SENTENCE"
+        def request(self, words, language): self.asked.append((list(words), language))
+        def result(self, words, language):
+            return {"en": "Thank you.", "ml": "നന്ദി."} if words else None
         def status(self): return {"state": "ready"}
     ml_engine.refiner = Refiner()
     ml_engine.set_letters_language("malayalam")
     ml_engine.set_translating(True)
     spell_labels(ml_engine, ["La"])
-    assert ml_engine.snapshot()["english"] == "la"   # not the LLM's sentence
-    assert Refiner.asked == []
+    s = ml_engine.snapshot()
+    assert s["english"] == "Thank you." and s["malayalam"] == "നന്ദി."
+    assert s["signed"] == "la" and s["signed_ml"] == "ല"       # the raw words are kept
+    assert (["ല"], "malayalam") in Refiner.asked
 
 
 def test_record_page_records_a_malayalam_letter(ml_engine, tmp_path):

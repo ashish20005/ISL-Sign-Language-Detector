@@ -7,7 +7,7 @@ Whole pipeline, every frame:
     Recognition  when the window is full, the LSTM gives one probability per sign
     Smoothing    accept a sign only if it is confident AND stable (see PredictionSmoother)
     Mapping   label -> English + Malayalam (signs.json)
-    Language  a local LLM (src/llm.py) turns the English words into a sentence
+    Language  a local LLM (src/llm.py) turns the words into a sentence (EN + ML)
     Display   feed + hand skeleton + current sign + two subtitle lines (EN / ML)
 
 Keys:  q quit   c clear sentence   space pause/resume   s save screenshot
@@ -323,10 +323,13 @@ def run(args):
                     if accepted:
                         sentence.add(*translator.translate(accepted))
 
-            # English line: the LLM's sentence once ready, else the raw words
+            # Both lines: the LLM's sentences once ready, else the raw words
             english, malayalam = sentence.lines()
             refiner.request(sentence.recent_english())   # runs in the background
-            english = refiner.result(sentence.recent_english()) or english
+            reply = refiner.result(sentence.recent_english())
+            if reply is not None:
+                english = reply["en"] or english
+                malayalam = reply["ml"] or malayalam
             frame = draw_ui(frame, current, confidence, (english, malayalam),
                             fps.tick(), paused, len(window), demo=args.demo)
             cv2.imshow("ISL Translator (q quit, c clear, space pause, s screenshot, t speak)", frame)

@@ -39,7 +39,7 @@ Without a trained model the page says **Demo mode** everywhere, and **Simulate a
 | `clock(iso)` | ISO time → local clock time. | str | str | `historyItem`, `historyText` |
 | `gestureName(label)` | `"thank_you"` → `"THANK YOU"`. | str | str | `render` |
 | `setPill(pill, level, text)` | Sets a status pill's colour and text. | element, level, str | none | `render` |
-| `render()` | Redraws everything from the latest state (video on/off, pills, buttons, output, details). Under the English sentence it shows the raw words ("Signed: …") when the LLM rewrote them, and a one-line LLM status (`#llm-note`). | none | none | `poll`, `action`, language switch |
+| `render()` | Redraws everything from the latest state (video on/off, pills, buttons, output, details). Under the sentence it shows the raw words of the chosen language (`signed` or `signed_ml`, "Signed: …") when the LLM rewrote them, and a one-line LLM status (`#llm-note`). | none | none | `poll`, `action`, language switch |
 | `renderSpellDebug(d)` | Spell mode debug line under the buttons: top 3 letters with % and which hand slots are filled. | `state.spell_debug` | none | `renderSpell` |
 | `renderSpell(s)` | Spell mode: shows or hides the spell-only controls, hides "Simulate a sign" (Words mode only), sets the demo banner text for the mode, highlights the mode switch and the English/Malayalam letters switch (shown only when both letter models exist), and fills the spell bar (in Malayalam script with Malayalam letters; the held-letter chip shows e.g. "ക Ka") (words, current word, held letter + progress). | state | none | `render` |
 | `signName(sample)` | Display name of a sign (`nothing` has no English text). | sample entry | str | `renderRecord`, `renderRecordTable` |

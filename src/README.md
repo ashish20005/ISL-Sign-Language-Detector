@@ -26,7 +26,7 @@ Tools: `collect_data.py` records samples, `extract_from_videos.py` imports datas
 | `recordings.py` | Saves, lists and deletes recorded translator sessions (video + timed translations) in `recordings/`. |
 | `evaluate.py` | Accuracy, precision/recall/F1, confusion matrix and speed; writes `reports/metrics.md`. |
 | `translator.py` | Looks up the English and Malayalam text for a sign label in `signs.json`. |
-| `llm.py` | Language stage: a local LLM (Gemma 4 E4B in Ollama) turns the raw words into one natural English sentence. |
+| `llm.py` | Language stage: a local LLM (Gemma 4 E4B in Ollama) turns the raw words into one natural sentence in English and Malayalam. |
 | `render.py` | Draws English and Malayalam text on OpenCV frames with Pillow, because OpenCV can't draw Malayalam. |
 | `app.py` | The real-time translator: webcam → sign → bilingual subtitles. |
 | `web_app.py` | The same translator as a local web page (Streamlit), for showing it in a browser. |
@@ -224,7 +224,7 @@ On every frame it captures and mirrors the image, extracts landmarks and adds th
 | `class SentenceBuffer(max_words)` | Keeps the running sentence in both languages. | int | object | `run`, tests |
 | `SentenceBuffer.add(english, malayalam)` / `.clear()` | Adds a word or empties the sentence. | str, str | none | `run`, tests |
 | `SentenceBuffer.lines()` | The two subtitle lines, showing only the last 7 words. | none | `(english_line, malayalam_line)` | `run`, tests |
-| `SentenceBuffer.recent_english()` | The English words on screen (last 7) as a list, for the LLM. | none | list of str | `run` |
+| `SentenceBuffer.recent_english()` | The English words on screen (last 7) as a list, for the LLM (which writes both subtitle lines from them). | none | list of str | `run` |
 | `class FpsCounter(smoothing)` | Measures frames per second. | float | object | `run`, tests |
 | `FpsCounter.tick()` / `.average()` | Smoothed current FPS, and the overall average for the report. | none | float | `run`, tests |
 | `draw_ui(frame, current, confidence, sentence, fps, paused, window_fill, demo)` | Draws the status bar and the subtitle bar. | BGR image, str, float, (str, str), float, bool, int, bool | new BGR image | `run` |
@@ -251,30 +251,38 @@ Sidebar: **Start camera** toggle, camera index, confidence threshold and stable-
 
 ---
 
-## `llm.py` (Language stage: words → an English sentence)
-The models only give raw words: ISL order without "is/the/a" (`WATER WHERE`) and fingerspelling mistakes (`WATR`). A local LLM fixes both: `["HELO", "MY", "NAM", "ABEL"]` → "Hello, my name is Abel.". The model is **Gemma 4 E4B** (`config.LLM_MODEL = "gemma4:e4b"`), run by **Ollama** on this computer, so it stays offline. It is **not trained**: it is used as it is, with the instructions in `SYSTEM_PROMPT` (rules + a few examples). A single word gets the simpler `WORD_PROMPT` (fix the spelling only), so a lone word is never turned into a sentence. **English only for now**; the Malayalam line still comes word by word from `signs.json`.
+## `llm.py` (Language stage: words → a sentence in English and Malayalam)
+The models only give raw words: ISL order without "is/the/a" (`WATER WHERE`), fingerspelling mistakes (`WATR`), and Malayalam letters that don't join into a correct word (`അമമ` instead of `അമ്മ`, `നനദി` instead of `നന്ദി`, because consonant clusters can't be spelled yet). A local LLM fixes all of these and writes **one sentence in both languages**, as JSON `{"en": ..., "ml": ...}`:
+* English words (Words mode, English letters): `["HELO", "MY", "NAM", "KEVIN"]` → "Hello, my name is Kevin." / "ഹലോ, എന്റെ പേര് കെവിൻ."
+* Malayalam letters: `["വെളളം", "എവിടെ"]` → "വെള്ളം എവിടെയാണ്?" / "Where is the water?"
 
-Setup once: install Ollama, then `ollama pull gemma4:e4b` (about 9.6 GB). To try another model, change `LLM_MODEL` in `config.py`. Run with `--no-llm` to switch it off.
+The model is **Gemma 4 E4B** (`config.LLM_MODEL = "gemma4:e4b"`), run by **Ollama** on this computer, so it stays offline. It is **not trained**: it is used as it is, with the instructions in `PROMPTS` (one per input language: rules + a few examples). Ollama forces the answer into the JSON shape `REPLY_FORMAT`.
 
-**Safe by design:** the LLM runs in a background thread, so the camera never waits. Until its sentence is ready (or if Ollama isn't running, or the model isn't downloaded) the raw words are shown, exactly as before. The raw words are always shown under the sentence on the page ("Signed: …"), so nothing the LLM changed is hidden. An answer much longer than the input (more than `2 × words + LLM_EXTRA_WORDS`) is rejected as made up.
+Setup once: install Ollama, then `ollama pull gemma4:e4b` (about 9.6 GB download, 6.6 GB on disk). To try another model, change `LLM_MODEL` in `config.py`. Run with `--no-llm` to switch it off.
+
+**Safe by design:** the LLM runs in a background thread, so the camera never waits. Until its sentences are ready (or if Ollama isn't running, or the model isn't downloaded) the raw words are shown, exactly as before. The raw words of the chosen language are always shown under the sentence on the page ("Signed: …"), so nothing the LLM changed is hidden. Each language is checked on its own: an answer much longer than the input (more than `2 × words + LLM_EXTRA_WORDS`) is rejected as made up, and a "Malayalam" answer without Malayalam script is rejected; a rejected language keeps its raw words.
+
+Measured with Gemma 4 E4B on this laptop (2026-12-21): about 0.4 s per sentence once loaded; about 19 s to load the model the first time (done at start-up).
 
 | Function / class | What it does | Inputs | Output | Called by |
 |---|---|---|---|---|
-| `SYSTEM_PROMPT`, `WORD_PROMPT` | The instructions for a list of words / for a single word. | constants | — | `system_prompt` |
-| `system_prompt(words)` | Picks the instructions: `WORD_PROMPT` for one word, else `SYSTEM_PROMPT`. | list of str | str | `OllamaClient.generate`, tests |
-| `build_prompt(words)` | The message for one request: `"WATER WHERE ->"` (a single word: just the word). | list of str | str | `OllamaClient.generate`, tests |
-| `clean_reply(text, words)` | Removes quotes, "Sentence:" prefixes, thinking tags and extra lines; rejects empty or too long answers. | str, list of str | sentence or `None` | `SentenceRefiner`, tests |
+| `ENGLISH`, `MALAYALAM` | Names of the two input languages. | constants | — | everywhere |
+| `PROMPTS` | The instructions for English words / for Malayalam spelled words. | dict of str | — | `OllamaClient.generate` |
+| `REPLY_FORMAT` | JSON schema `{"en": str, "ml": str}` that Ollama makes the model follow. | dict | — | `OllamaClient.generate` |
+| `build_prompt(words, language)` | The message for one request: `"WATER WHERE ->"` (English in upper case). | list of str, language | str | `OllamaClient.generate`, tests |
+| `_clean_text(text, words)` | One field made safe: first line, no quotes or "Sentence:" prefix; `None` if empty or too long. | str, list | str or `None` | `parse_reply` |
+| `parse_reply(text, words)` | Reads the JSON answer and cleans both fields; `ml` must contain Malayalam script. | str, list of str | `{"en", "ml"}` (a field may be `None`) or `None` | `SentenceRefiner._ask`, tests |
 | `class OllamaClient(model, url, timeout)` | Talks to Ollama over plain HTTP (Python's `urllib`, no extra package). | model name, URL, seconds | object | `SentenceRefiner` |
 | `OllamaClient.check()` | Is Ollama running and the model downloaded? | none | `(ok, message)` | `SentenceRefiner.start`, tests |
 | `OllamaClient.warm_up()` | Loads the model into memory so the first sentence is not slow. | none | none | `SentenceRefiner._run` |
-| `OllamaClient.generate(words)` | Asks for the sentence (`/api/chat`, no "thinking", low temperature). | list of str | raw answer str; raises `OSError`/`ValueError` | `SentenceRefiner._ask` |
-| `class SentenceRefiner(client, enabled)` | Runs the LLM in a background thread and remembers the answers. | client (default `OllamaClient()`), bool | object | `web_server.main`, `app.run`, tests |
+| `OllamaClient.generate(words, language)` | Asks for the two sentences (`/api/chat`, JSON format, no "thinking", low temperature). | list of str, language | raw answer str; raises `OSError`/`ValueError` | `SentenceRefiner._ask` |
+| `class SentenceRefiner(client, enabled)` | Runs the LLM in a background thread and remembers the answers (per language and words). | client (default `OllamaClient()`), bool | object | `web_server.main`, `app.run`, tests |
 | `SentenceRefiner.start()` | Checks Ollama and starts the thread. | none | status message | `web_server.main`, `app.run` |
-| `SentenceRefiner.request(words)` | Asks for these words without waiting; if busy, only the newest words are sent next. | list of str | none | `Engine.lines`, `app.run` |
-| `SentenceRefiner.result(words)` | The sentence for exactly these words. | list of str | str or `None` (not ready / off) | `Engine.lines`, `app.run` |
-| `SentenceRefiner.refine_now(words)` | Same, but waits for the answer. | list of str | str or `None` | `Engine.finish_session`, tests |
+| `SentenceRefiner.request(words, language)` | Asks for these words without waiting; if busy, only the newest words are sent next. | list of str, language (default English) | none | `Engine.lines`, `app.run` |
+| `SentenceRefiner.result(words, language)` | The sentences for exactly these words. | list of str, language | `{"en", "ml"}` or `None` (not ready / off) | `Engine.lines`, `app.run` |
+| `SentenceRefiner.refine_now(words, language)` | Same, but waits for the answer. | list of str, language | `{"en", "ml"}` or `None` | `Engine.finish_session`, tests |
 | `SentenceRefiner.status()` | For the page: model, state (`off`, `unavailable`, `busy`, `ready`), message. | none | dict | `Engine.snapshot` |
-| `SentenceRefiner._key` / `_ask` / `_run` | Words → cache key / one request / the background thread (warm-up, then the newest request). | — | — | inside the class |
+| `SentenceRefiner._key` / `_ask` / `_run` | (language, words) → cache key / one request / the background thread (warm-up, then the newest request). | — | — | inside the class |
 
 ---
 
@@ -292,7 +300,7 @@ How the page and Python talk:
 
 **Speed fixes (measured on this laptop):** (1) `full_speed_on_windows()` switches off Windows 11 power throttling (EcoQoS). Otherwise, while you look at the browser, Windows treats the server as background work and moves it to the CPU's slow cores: MediaPipe went from 12 ms to 88–160 ms per frame (≈300 ms with hands), so video and skeleton lagged at ~3 FPS. (2) `LatestFrameReader` reads the camera nonstop and keeps only the newest frame, so when a frame takes longer than 33 ms the camera driver can't queue up old pictures. The live loop runs in its own thread inside `Engine`, with the same steps as `app.py`: take the newest frame, mirror, landmarks, draw the skeleton **on that same frame**, model, publish. (A version that ran tracking in a second thread and drew the newest available skeleton on later frames made the skeleton trail moving hands, so it was dropped.) The page shows the honest frame rate from `RateMeter`; a lock stops a web request and the loop from changing the state at the same moment. **Record page** (training data from the website): the same rules and files as `collect_data.py`: a countdown (`COUNTDOWN_FIRST`, then `COUNTDOWN_BETWEEN` seconds), `SEQ_LEN` recorded frames, saved as `data/<sign>/<n>.npy` (30 × 126, float32) numbered after the highest existing file so nothing is overwritten (`next_sample_index` from `collect_data.py`). A real sign with hands in under `MIN_HAND_COVERAGE` of the frames is not saved and is recorded again; the `nothing` class may have no hands. Countdown frames are never saved, and translation pauses while recording. It records in the same live loop as the translator, so samples look exactly like what recognition sees later. **Undo** deletes only files saved from the page in this session.
 
-**Two modes.** **Words** is the LSTM (30 frames → one sign from `signs.json`). **Spell** uses the fingerspelling model from `train_letters.py` (`models/isl_letters.keras`): every frame with a hand goes through that model (about 1 ms), and a `Speller` (`speller.py`) turns the letters into words that are shown as a subtitle at the bottom of the video. Spelled words that exist in `signs.json` (e.g. WATER) get their Malayalam text; other words stay in English in the Malayalam line. Spell is the default when only the letters model exists. With both letter models trained, `Engine.set_letters_language` (`POST /api/letters {"language": "english"|"malayalam"}`) switches Spell mode between them: a word still being spelled is finished first. With Malayalam letters the Malayalam line is the spelled script and the English line its Latin spelling, and the LLM is skipped (it is English only). The Record page also lists the Malayalam letters (`letter_ml:<label>`, saved in `data_letters_own_ml/`). "Demo mode" means there is no model for the **current** mode.
+**Two modes.** **Words** is the LSTM (30 frames → one sign from `signs.json`). **Spell** uses the fingerspelling model from `train_letters.py` (`models/isl_letters.keras`): every frame with a hand goes through that model (about 1 ms), and a `Speller` (`speller.py`) turns the letters into words that are shown as a subtitle at the bottom of the video. Spelled words that exist in `signs.json` (e.g. WATER) get their Malayalam text; other words stay in English in the Malayalam line. Spell is the default when only the letters model exists. With both letter models trained, `Engine.set_letters_language` (`POST /api/letters {"language": "english"|"malayalam"}`) switches Spell mode between them: a word still being spelled is finished first. With Malayalam letters the Malayalam line is the spelled script and the English line its Latin spelling; once the LLM answers, both lines show its sentences (it gets the spelled script as Malayalam). The Record page also lists the Malayalam letters (`letter_ml:<label>`, saved in `data_letters_own_ml/`). "Demo mode" means there is no model for the **current** mode.
 
 Without a trained model the page runs in clearly labelled **demo mode**: the camera and skeletons work, and **Simulate a sign** adds sample words marked "demo". Don't run it while `app.py` or `web_app.py` is using the webcam.
 
@@ -313,14 +321,15 @@ Without a trained model the page runs in clearly labelled **demo mode**: the cam
 | `class RateMeter` / `tick(now)` | Frames per second counted over whole seconds (averaging 1/gap per frame hid stutters: it showed 34 FPS while the real rate was 5). | optional time | float rate | `_camera_loop`, tests |
 | `class Engine` | Owns the webcam thread, the models, the sentence, the speller and the history. | model or None, labels, `Translator`, `Speaker`, camera index, threshold, stable, `data_dir`, `letters_model`, `letter_labels`, `mode`, `letters_dir` (own letter recordings), `recordings_dir`, `refiner` (`llm.SentenceRefiner`, None = LLM off) | object | `main`, tests |
 | `Engine._is_demo()` | True when the current mode has no model. | none | bool | `__init__`, `set_mode` |
-| `Engine.raw_lines()` | The recognised words before the LLM: `(english, malayalam, finished_words)`, at most `MAX_SENTENCE_WORDS` words (a word still being spelled is not finished). | none | tuple | `lines`, `snapshot` |
-| `Engine.lines()` | The text to show, copy and speak: `(english, malayalam)`. English = the LLM's sentence once ready (asked for here, answered in the background), else the raw words; a word still being spelled is added raw. Malayalam stays word by word. | none | tuple of str | `snapshot`, `speak` |
+| `Engine.raw_lines()` | The recognised words before the LLM: `(english, malayalam, finished_words)`, at most `MAX_SENTENCE_WORDS` words (a word still being spelled is not finished; with Malayalam letters the finished words are in Malayalam script). | none | tuple | `lines`, `snapshot` |
+| `Engine.llm_language()` | Which language the LLM gets: `MALAYALAM` while spelling with Malayalam letters, else `ENGLISH`. | none | str | `lines`, `add_word` |
+| `Engine.lines()` | The text to show, copy and speak: `(english, malayalam)`. Both = the LLM's sentences once ready (asked for here, answered in the background), else the raw words; a language the LLM failed keeps its raw words; a word still being spelled is added raw. | none | tuple of str | `snapshot`, `speak` |
 | `Engine.set_mode(mode)` | Switches between `"words"` and `"spell"`; raises `ValueError` for anything else (so does an unknown `mode` given to `Engine`). | str | none | `/api/mode`, tests |
 | `Engine.spell_frame(features, hands, now)` | Spell mode, one frame (lock held): letters model → `letter_debug` (kept in `spell_debug`) → `Speller.update`; a finished word goes to the history. | (126,) vector, int, time | none | `_camera_loop`, tests |
-| `Engine.add_word(word, confidence)` | Puts a spelled word in the history (lock held); confidence = the word's least sure letter. | str, float | none | `spell_frame`, `spell_space` |
+| `Engine.add_word(word, confidence)` | Puts a spelled word in the history (lock held); confidence = the word's least sure letter; `lang` = `llm_language()`. | str, float | none | `spell_frame`, `spell_space` |
 | `Engine.spell_space()` / `spell_backspace()` / `spell_repeat()` | End the word now / delete the last letter / add the last letter again. | none | none | `/api/spell/space`, `/api/spell/backspace`, `/api/spell/repeat`, tests |
 | `Engine.camera_on()` | Is the webcam thread running? | none | bool | `snapshot`, `send_frame` |
-| `Engine.snapshot()` | Everything the page shows (incl. `fps`, `delay_ms` camera→ready, `process_ms` MediaPipe time, `signed` = the raw words, `llm` = the LLM status `spell_debug` = `letter_debug()` of the last frame and `letter_samples` = recorded samples per letter for the Record page), as a JSON-ready dict. | none | dict | `/api/state`, tests |
+| `Engine.snapshot()` | Everything the page shows (incl. `fps`, `delay_ms` camera→ready, `process_ms` MediaPipe time, `signed` / `signed_ml` = the raw words in English / Malayalam, `llm` = the LLM status `spell_debug` = `letter_debug()` of the last frame and `letter_samples` = recorded samples per letter for the Record page), as a JSON-ready dict. | none | dict | `/api/state`, tests |
 | `Engine.signs()` | The vocabulary without the idle class. | none | list of `{label, en, ml}` | `/api/signs`, tests |
 | `Engine.add_sign(label, confidence)` | Adds a sign to the sentence and the history (`confidence=None` means demo data). Call with the lock held. | str, float or None | none | `_camera_loop`, `simulate`, tests |
 | `Engine.simulate()` | Demo mode in Words mode only: adds the next sign from `signs.json`. | none | none | `/api/simulate` |
@@ -337,11 +346,11 @@ Without a trained model the page runs in clearly labelled **demo mode**: the cam
 | `Engine.start_camera()` / `stop_camera()` | Starts the webcam thread / stops it and frees the webcam. | none | none | buttons, `main` |
 | `Engine._camera_loop()` | The live loop: newest frame (via `LatestFrameReader`), mirror, (while recording: `record_frame` instead of translating; in Spell mode: `spell_frame` instead of the LSTM, with `Speller.interrupt()` whenever spelling resumes after a break), landmarks, draw the skeleton on the same frame, LSTM every `PREDICT_EVERY` frames, smoothing, publish the JPEG. | none | none | thread from `start_camera` |
 | `Engine.wait_for_frame(after, timeout)` | Waits for a frame newer than `after` and returns the newest one. | frame id, seconds | `(frame_id, jpeg_bytes)` or None | `send_frame`, tests |
-| `Engine._remember(entry)` | Adds a translation to the history and, while recording, to the session with its time `t` (lock held). | dict | none | `add_sign`, `add_word` |
+| `Engine._remember(entry)` | Adds a translation to the history and, while recording, to the session with its time `t` and `lang` (the language of the signed word, default English) (lock held). | dict | none | `add_sign`, `add_word` |
 | `Engine.start_session(name)` | Starts a new, named session: checks the name, clears the text, switches translation on (an unfinished earlier session is dropped); `ValueError` for a bad name. | str | session id | `/api/session/start` (JSON `{"name": ...}`), tests |
 | `Engine._end_session()` | Ends the session in progress (lock held): finishes a word being spelled, marks it ended, keeps a thumbnail. | none | none | `set_translating(False)`, `stop_camera` |
 | `Engine.session_id()` | Id of the session in progress, or None. | none | str or None | upload handler |
-| `Engine.finish_session(session_id, video_path, extension)` | Saves the session with its uploaded video, plus the whole translation as one LLM sentence (`refine_now`; raw words if the LLM is off); `ValueError` if that session isn't the one in progress. | str, Path, str | metadata dict | upload handler |
+| `Engine.finish_session(session_id, video_path, extension)` | Saves the session with its uploaded video, plus the whole translation as one LLM sentence in both languages (`refine_now`; Malayalam script if every word was spelled with Malayalam letters (`lang` of the items), else English; raw words if the LLM is off); `ValueError` if that session isn't the one in progress. | str, Path, str | metadata dict | upload handler |
 | `Engine.discard_session()` | Drops the session without saving (bad or empty upload). | none | none | upload handler |
 | `Engine.list_recordings()` / `delete_recording(id)` | The saved sessions / delete one (`ValueError` for a bad id). | — / str | list / bool | `/api/recordings`, `/api/recordings/delete` |
 | `static_path(url_path, web_dir)` | Maps a URL to a file in `web/`, refusing anything outside it. | str, path | Path or None | `do_GET`, tests |
@@ -386,7 +395,7 @@ Each session is stored as `recordings/<id>.webm` (or `.mp4`), `<id>.jpg` (the th
 | `new_id(folder, now)` | A new, unused id from the time (adds `-2`, `-3`, ... if needed). | Path, datetime | str | `Engine.start_session`, tests |
 | `video_extension(content_type)` | `video/webm` → `webm`, `video/mp4` → `mp4`; `ValueError` for anything else. | str | str | upload handler, tests |
 | `joined_text(items, key)` | All `en` (or `ml`) texts of the items, space-separated. | list, str | str | `save_session` |
-| `save_session(folder, session, video_path, extension)` | Moves the uploaded video into place, writes the thumbnail and the JSON (`english` = the LLM sentence in `session["sentence"]` if there is one, `signed` = the raw words). | Path, dict, Path, str | metadata dict | `Engine.finish_session`, tests |
+| `save_session(folder, session, video_path, extension)` | Moves the uploaded video into place, writes the thumbnail and the JSON (`english` / `malayalam` = the LLM's sentences in `session["sentence"]` if there are some, `signed` / `signed_ml` = the raw words). | Path, dict, Path, str | metadata dict | `Engine.finish_session`, tests |
 | `list_sessions(folder)` | Every complete session, newest first; broken or incomplete ones are skipped. | Path | list of dicts | `Engine.list_recordings`, tests |
 | `delete_session(folder, session_id)` | Deletes the JSON first, then the video and the picture. | Path, str | bool | `Engine.delete_recording`, tests |
 | `recording_file(folder, name)` | The file for `/recordings/<name>`, only for recording file names. | Path, str | Path or None | `do_GET`, tests |

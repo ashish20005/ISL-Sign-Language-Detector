@@ -14,8 +14,8 @@ happened, and this file stores both in config.RECORDINGS_DIR:
          "thumb": "20261215-163012.jpg",
          "items": [{"t": 3.2, "label": "HELLO", "en": "HELLO", "ml": "നമസ്കാരം",
                     "confidence": 0.99, "demo": false}, ...],
-         "english": "Hello ...",     # the LLM's sentence (or the raw words if it is off)
-         "signed": "HELLO ...", "malayalam": "നമസ്കാരം ..."}
+         "english": "Hello ...", "malayalam": "നമസ്കാരം ...",   # the LLM's sentences
+         "signed": "HELLO ...", "signed_ml": "നമസ്കാരം ..."}     # the raw words
 
 The id is the start time, so names sort by date. Only names that match the
 id pattern are ever read, served or deleted, so a request can never reach a
@@ -122,7 +122,7 @@ def save_session(folder, session, video_path, extension):
     Args:
         folder: the recordings folder.
         session: dict with id, name, started, duration, mode, items, thumb_jpeg
-            (bytes or None) and optionally sentence (the LLM's English sentence).
+            (bytes or None) and optionally sentence (the LLM's {"en": ..., "ml": ...}).
         video_path: the uploaded video (a temporary file in `folder`); it is moved.
         extension: "webm" or "mp4".
     Returns:
@@ -140,6 +140,7 @@ def save_session(folder, session, video_path, extension):
         (folder / thumb_name).write_bytes(session["thumb_jpeg"])
 
     items = session["items"]
+    sentence = session.get("sentence") or {}            # the LLM's {"en", "ml"}, if any
     meta = {
         "id": sid,
         "name": session.get("name") or "",
@@ -149,10 +150,11 @@ def save_session(folder, session, video_path, extension):
         "video": video_name,
         "thumb": thumb_name,
         "items": items,
-        # English: the LLM's sentence (src/llm.py) when there is one, else the raw words
-        "english": session.get("sentence") or joined_text(items, "en"),
+        # The LLM's sentences (src/llm.py) when there are some, else the raw words
+        "english": sentence.get("en") or joined_text(items, "en"),
+        "malayalam": sentence.get("ml") or joined_text(items, "ml"),
         "signed": joined_text(items, "en"),               # the raw words, before the LLM
-        "malayalam": joined_text(items, "ml"),
+        "signed_ml": joined_text(items, "ml"),
     }
     tmp = folder / f"{sid}.json.tmp"
     tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -44,7 +44,7 @@ import config  # noqa: E402
 from src.app import PredictionSmoother, SentenceBuffer  # noqa: E402
 from src.collect_data import next_sample_index  # noqa: E402
 from src.landmarks import hand_coverage  # noqa: E402
-from src.llm import SentenceRefiner  # noqa: E402
+from src.llm import ENGLISH, MALAYALAM, SentenceRefiner  # noqa: E402
 from src.speller import Speller, load_letters_model, make_writer, malayalam_for  # noqa: E402
 from src import recordings  # noqa: E402
 from src.web_app import load_model  # noqa: E402
@@ -457,17 +457,19 @@ class Engine:
         Words mode: the LSTM sentence. Spell mode: the spelled words (Malayalam
         only for words that are in signs.json; other words stay in English).
         finished_words = the shown words the LLM may turn into a sentence (a
-        word still being spelled is not finished yet).
+        word still being spelled is not finished yet); with Malayalam letters
+        they are in Malayalam script (see llm_language).
         """
         n = config.MAX_SENTENCE_WORDS                  # the subtitle shows only the newest words
         if self.spelling_malayalam():
             # Malayalam letters: the Malayalam line is the spelled script, the
-            # English line the same words in Latin letters. The LLM is English
-            # only, so it gets no words (finished = []).
+            # English line the same words in Latin letters.
             sp = self.speller
             roman = sp.roman_words() + ([sp.roman_current()] if sp.current_tokens else [])
             script = sp.words + ([sp.current] if sp.current_tokens else [])
-            return " ".join(roman[-n:]), " ".join(script[-n:]), []
+            keep = n - (1 if sp.current_tokens else 0)
+            finished = sp.words[-keep:] if keep > 0 else []
+            return " ".join(roman[-n:]), " ".join(script[-n:]), finished
         if self.mode == "spell":
             current = [self.speller.current] if self.speller.current else []
             words = self.speller.words + current
@@ -478,22 +480,32 @@ class Engine:
         english, malayalam = self.sentence.lines()
         return english, malayalam, self.sentence.english[-n:]
 
+    def llm_language(self):
+        """The language of the words the LLM gets: MALAYALAM for Malayalam letters, else ENGLISH."""
+        return MALAYALAM if self.spelling_malayalam() else ENGLISH
+
     def lines(self):
         """
         The text to show, copy and speak: (english, malayalam).
-        English is the LLM's sentence (src/llm.py) once it is ready, else the
-        raw words. Malayalam stays word by word from signs.json (for now).
+        Both are the LLM's sentences (src/llm.py) once they are ready, else
+        the raw words (English signs/letters: Malayalam word by word from
+        signs.json; Malayalam letters: the spelled script).
         """
         english, malayalam, finished = self.raw_lines()
-        if self.spelling_malayalam():
+        language = self.llm_language()
+        self.refiner.request(finished, language)       # cheap; the LLM runs in its own thread
+        reply = self.refiner.result(finished, language)
+        if reply is None:
             return english, malayalam
-        self.refiner.request(finished)                 # cheap; the LLM runs in its own thread
-        sentence = self.refiner.result(finished)
-        if sentence is None:
-            return english, malayalam
-        if self.mode == "spell" and self.speller.current:
-            sentence += " " + self.speller.current     # the word being spelled, still raw
-        return sentence, malayalam
+        en, ml = reply["en"] or english, reply["ml"] or malayalam
+        if self.mode == "spell" and self.speller.current_tokens:
+            # the word being spelled is not finished: add it raw
+            sp = self.speller
+            if reply["en"]:
+                en += " " + (sp.roman_current() if self.spelling_malayalam() else sp.current)
+            if reply["ml"]:
+                ml += " " + sp.current
+        return en, ml
 
     def camera_on(self):
         """True while the webcam thread is running."""
@@ -514,7 +526,7 @@ class Engine:
                                                self.current, self.confidence,
                                                self.window_fill, self.hands, self.threshold)
             english, malayalam = self.lines()
-            signed = self.raw_lines()[0]
+            signed, signed_ml, _ = self.raw_lines()
             last = self.history[-1] if self.history else None
             return {
                 "demo": self.demo,
@@ -538,6 +550,7 @@ class Engine:
                 "english": english,
                 "malayalam": malayalam,
                 "signed": signed,                        # the raw words, before the LLM
+                "signed_ml": signed_ml,
                 "llm": self.refiner.status(),
                 "last": last,
                 "speech": bool(getattr(self.speaker, "enabled", False)),
@@ -615,6 +628,7 @@ class Engine:
         s = self.session
         if s is not None and s["ended"] is None:
             item = {k: entry[k] for k in ("label", "en", "ml", "confidence", "demo")}
+            item["lang"] = entry.get("lang", ENGLISH)    # language of the signed word
             item["t"] = round(time.time() - s["t0"], 2)
             s["items"].append(item)
 
@@ -637,6 +651,7 @@ class Engine:
             "time": datetime.now().isoformat(timespec="seconds"),
             "label": word, "en": english, "ml": malayalam,
             "confidence": round(float(confidence), 3), "demo": False,
+            "lang": self.llm_language(),
         })
 
     def set_mode(self, mode):
@@ -791,9 +806,14 @@ class Engine:
             if s["thumb_jpeg"] is None:
                 s["thumb_jpeg"] = self.jpeg        # shorter than 1 s: the last frame
             s["duration"] = s["ended"] - s["t0"]
-        # The whole translation as one English sentence (waits for the LLM;
-        # None if it is off, and then the raw words are saved).
-        s["sentence"] = self.refiner.refine_now([item["en"] for item in s["items"]])
+        # The whole translation as one sentence in both languages (waits for
+        # the LLM; None if it is off, and then the raw words are saved).
+        # Only Malayalam spelling -> send the Malayalam script, else English.
+        items = s["items"]
+        if items and all(item.get("lang") == MALAYALAM for item in items):
+            s["sentence"] = self.refiner.refine_now([i["ml"] for i in items], MALAYALAM)
+        else:
+            s["sentence"] = self.refiner.refine_now([i["en"] for i in items], ENGLISH)
         return recordings.save_session(self.recordings_dir, s, video_path, extension)
 
     def discard_session(self):

@@ -23,7 +23,7 @@ From the `isl-translator/` folder:
 | `test_speller.py` | Holding letters, repeats, word gaps and editing in `src/speller.py`. |
 | `test_recordings.py` | Ids, saving, listing, deleting, safe file names and Range parsing in `src/recordings.py`. |
 | `test_translator.py` | Sign lookups and error messages in `src/translator.py`. |
-| `test_llm.py` | The LLM sentence step in `src/llm.py` with a fake Ollama: prompts, reply cleaning, background thread, fallbacks, and the website engine. |
+| `test_llm.py` | The LLM sentence step in `src/llm.py` with a fake Ollama: prompts, JSON reply checking (English + Malayalam), background thread, fallbacks, and the website engine. |
 | `test_render.py` | The font loads, text is drawn, and Malayalam conjuncts are shaped. |
 | `test_app.py` | Prediction smoothing, the sentence buffer and the FPS counter in `src/app.py`. |
 | `test_web_app.py` | The status line, subtitle HTML and demo fallback of the Streamlit page in `src/web_app.py`. |
@@ -132,18 +132,23 @@ From the `isl-translator/` folder:
 No Ollama needed: `FakeClient` answers instead of the model.
 | Function | What it checks | Tests |
 |---|---|---|
-| `FakeClient` | Helper: stands in for `OllamaClient` (answers from a dict, can fail or be "not running", counts calls). | used below |
-| `wait_for(refiner, words, timeout)` | Helper: waits until the background thread has answered. | used below |
-| `test_build_prompt_is_upper_case_words` | Words become `"WATER WHERE ->"`. | `build_prompt` |
-| `test_single_word_gets_the_spelling_prompt` | One word gets `WORD_PROMPT` and no arrow; several get `SYSTEM_PROMPT`. | `system_prompt`, `build_prompt` |
-| `test_clean_reply_strips_quotes_prefix_and_extra_lines` | Quotes, "Sentence:", echoed input, thinking tags and extra lines are removed. | `clean_reply` |
-| `test_clean_reply_rejects_empty_and_too_long` | Empty and much-too-long answers give `None`. | `clean_reply` |
-| `test_refiner_gives_the_sentence_in_the_background` | The answer arrives from the thread; the same words are not asked twice. | `SentenceRefiner.request/result` |
+| `reply(en, ml)` | Helper: the JSON text the model sends back. | used below |
+| `FakeClient` | Helper: stands in for `OllamaClient` (answers from a dict, can fail or be "not running", records each call with its language). | used below |
+| `wait_for(refiner, words, language, timeout)` | Helper: waits until the background thread has answered. | used below |
+| `test_build_prompt` | English words become `"WATER WHERE ->"`; Malayalam words stay as they are. | `build_prompt` |
+| `test_one_prompt_per_input_language` | There are English and Malayalam instructions, and they ask for the other language too. | `PROMPTS` |
+| `test_parse_reply_gives_both_sentences` | A JSON answer gives `{"en", "ml"}`. | `parse_reply` |
+| `test_parse_reply_cleans_fields` | Quotes, "Sentence:", extra lines, thinking tags and a json fence are removed. | `parse_reply` |
+| `test_parse_reply_drops_bad_fields` | A "Malayalam" answer without Malayalam script, or a much-too-long answer, becomes `None` (the other field is kept). | `parse_reply` |
+| `test_parse_reply_rejects_unusable_answers` | Not JSON, not an object, or both fields empty: `None`. | `parse_reply` |
+| `test_refiner_gives_the_sentences_in_the_background` | The answer arrives from the thread; the same words are not asked twice. | `SentenceRefiner.request/result` |
+| `test_refiner_keeps_languages_apart` | Malayalam words are sent as Malayalam and cached apart from English. | `SentenceRefiner.refine_now` |
 | `test_refiner_off_or_unavailable_gives_none` | LLM off or Ollama missing: no sentence, right status. | `SentenceRefiner` |
 | `test_refiner_error_keeps_raw_words_and_reports_it` | A connection error gives `None` and an error message. | `SentenceRefiner.refine_now` |
-| `test_refine_now_waits_for_the_answer` | `refine_now` returns the sentence. | `SentenceRefiner.refine_now` |
+| `test_no_words_no_request` | Empty words are never sent. | `SentenceRefiner.refine_now` |
 | `test_check_reports_ollama_not_running` | A closed port gives "not running". | `OllamaClient.check` |
-| `test_engine_shows_llm_sentence_and_raw_words` | The page gets the LLM sentence as `english`, the raw words as `signed`, Malayalam unchanged. | `Engine.lines/snapshot` |
+| `test_engine_shows_llm_sentences_and_raw_words` | The page gets both LLM sentences, and the raw words as `signed` / `signed_ml`. | `Engine.lines/snapshot` |
+| `test_engine_keeps_raw_malayalam_if_llm_gives_none` | When the Malayalam answer is rejected, the Malayalam line keeps the `signs.json` words. | `Engine.lines` |
 | `test_engine_without_llm_shows_raw_words` | Without a refiner, `english` = the raw words and the state is `off`. | `Engine` |
 
 ## `test_render.py`
@@ -222,6 +227,7 @@ Uses the engine in demo mode (no model, no webcam) with `data_dir` in pytest's t
 | `test_http_rejects_broken_json` | A broken JSON body gets 400. | handler |
 | `test_spell_mode_is_default_when_only_letters_model_exists` | With only a letters model, the page starts in Spell mode and isn't in demo mode. | `Engine` |
 | `test_spelling_a_known_word_gives_malayalam` | Spelling W-A-T-E-R (fake model) gives "WATER" / "വെള്ളം" and a history entry. | `spell_frame`, `lines` |
+| `test_malayalam_spelling_sends_malayalam_words_to_the_llm` | With Malayalam letters, the spelled script goes to the LLM as Malayalam; both lines show its sentences and `signed` / `signed_ml` keep the raw words. | `Engine.lines`, `llm_language` |
 | `test_space_backspace_and_clear` | Backspace deletes a letter, Space ends the word, Clear empties the text. | `spell_space`, `spell_backspace`, `clear` |
 | `test_repeat_letter_action` | The Repeat letter action turns "HEL" into "HELL". | `spell_repeat` |
 | `test_record_page_records_a_letter_for_train_letters` | Recording "letter:W" saves `letters/W/0.npy` (not in the word folders), is counted, and Undo removes it. | `start_recording`, `record_frame`, `undo_last_sample` |

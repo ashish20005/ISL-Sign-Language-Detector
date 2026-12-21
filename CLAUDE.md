@@ -7,10 +7,10 @@ Ashish Mathew Joemon, Gokul Sreejit. Guide: Dr Saritha S.
 ## Fixed design (do not change without asking the team)
 Pipeline: Capture (OpenCV) -> Landmarks (MediaPipe, 2 x 21 x 3 = 126 features/frame,
 zeros for a missing hand) -> Recognition (Keras LSTM over 30 frames) -> Mapping
-(`signs.json`) -> Language (local LLM via Ollama, English sentence; optional) ->
+(`signs.json`) -> Language (local LLM via Ollama, EN + ML sentence; optional) ->
 Display (OpenCV window, Pillow for Malayalam text).
 Python only, fully offline, normal webcam, CPU only, target >= 15 FPS.
-"Bilingual" = bilingual OUTPUT. One ISL model; Malayalam comes from `signs.json`.
+"Bilingual" = bilingual OUTPUT. One ISL model; Malayalam comes from the LLM, else `signs.json`.
 
 ## Environment
 - Python 3.12 venv in `.venv/` (3.11 was not installed; 3.12 works for both libraries).
@@ -89,17 +89,20 @@ player (synced captions, seek list; Infinity-duration fix via currentTime=1e101)
 Verified end-to-end in headless Chrome with a fake cv2.VideoCapture (scratchpad e2e harness).
 Extra (team asked, 2026-12-21): LLM sentence step `src/llm.py` between Mapping and Display.
 Gemma 4 E4B (`gemma4:e4b`) via local Ollama (127.0.0.1:11434, stdlib urllib, no new pip package),
-NOT trained, prompt only. ENGLISH ONLY for now (Malayalam stays word by word from signs.json;
-Malayalam LLM output comes later with the Malayalam letter dataset). Malayalam letters: zip
+NOT trained, prompt only. BILINGUAL since 2026-12-21: one request -> JSON {"en","ml"} (Ollama
+"format" schema REPLY_FORMAT); PROMPTS[english] for signs/English letters, PROMPTS[malayalam] for
+Malayalam-letter script (fixes joined letters: അമമ->അമ്മ, നനദി->നന്ദി). Cache key (language, words);
+Engine.llm_language(); items carry "lang"; recordings save english/malayalam = LLM, signed/signed_ml =
+raw; a field without Malayalam script or too long -> that line keeps raw words. Gemma live: ~0.4 s,
+19 s first load; weak spots seen: "നനദി സഹായം" left word by word, "നലലത" -> "happy". Malayalam letters: zip
 config.MALAYALAM_LETTERS_ZIP (C:\Users\ashis\Downloads\image_data_2.zip) unzipped to
 raw/malayalam_letters/<letter>/<n>.jpg, 60 classes x 200 (incl. Nothing/Space/R).
 `train_letters.py --language malayalam` (config.LETTER_LANGUAGES) -> separate cache data_letters_ml/,
 own dir data_letters_own_ml/, models/isl_letters_ml.keras + letters_ml_labels.json, reports/letters_ml_*.
 11,056/12,000 images have a hand; Nothing has none -> dropped by drop_empty_labels(); Ii 13, Irr 43.
-Full run 2026-12-21: 99.82% test (1659 imgs, 59 classes, 41 epochs); Ii 1/2, Sha/Shha/Irr ~92-97%. In Spell mode (2026-12-21): Engine.letter_models per language, set_letters_language, POST /api/letters; Speller keeps words as label lists (word_tokens/current_tokens; words/current = writer.script); MalayalamWriter + malayalam_letters.json (unsure: E_ Ee_ U_ Uu_ null; In/Ill/Ilh/R chillu + Irr=ഋ are guesses, ask team); LLM skipped for Malayalam spelling; Record page letter_ml:<label> -> data_letters_own_ml/. SentenceRefiner = background
+Full run 2026-12-21: 99.82% test (1659 imgs, 59 classes, 41 epochs); Ii 1/2, Sha/Shha/Irr ~92-97%. In Spell mode (2026-12-21): Engine.letter_models per language, set_letters_language, POST /api/letters; Speller keeps words as label lists (word_tokens/current_tokens; words/current = writer.script); MalayalamWriter + malayalam_letters.json (unsure: E_ Ee_ U_ Uu_ null; In/Ill/Ilh/R chillu + Irr=ഋ are guesses, ask team); Record page letter_ml:<label> -> data_letters_own_ml/. SentenceRefiner = background
 thread, newest request wins, cache; raw words shown until ready / if Ollama down / --no-llm.
-Page shows "Signed: <raw words>" under the sentence + LLM status; recordings save english=LLM
-sentence, signed=raw. Single word -> WORD_PROMPT (spelling only; a 3B model turned "WATR" into a
-question with the sentence prompt). Answers > 2*words+LLM_EXTRA_WORDS are rejected.
-Tested live with qwen2.5:3b-instruct (gemma4:e4b not yet pulled here); 220 tests.
+Page shows "Signed: <raw words of the chosen language>" under the sentence + LLM status.
+Each prompt has a single-word rule + example (a 3B model turned "WATR" into a question without it).
+Answers > 2*words+LLM_EXTRA_WORDS are rejected. gemma4:e4b pulled + tested live; 250 tests.
 Optional later: ISL-CSLTR sentence-level signing (stretch goal).
