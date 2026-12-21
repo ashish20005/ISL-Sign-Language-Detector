@@ -7,7 +7,8 @@ Ashish Mathew Joemon, Gokul Sreejit. Guide: Dr Saritha S.
 ## Fixed design (do not change without asking the team)
 Pipeline: Capture (OpenCV) -> Landmarks (MediaPipe, 2 x 21 x 3 = 126 features/frame,
 zeros for a missing hand) -> Recognition (Keras LSTM over 30 frames) -> Mapping
-(`signs.json`) -> Display (OpenCV window, Pillow for Malayalam text).
+(`signs.json`) -> Language (local LLM via Ollama, English sentence; optional) ->
+Display (OpenCV window, Pillow for Malayalam text).
 Python only, fully offline, normal webcam, CPU only, target >= 15 FPS.
 "Bilingual" = bilingual OUTPUT. One ISL model; Malayalam comes from `signs.json`.
 
@@ -79,4 +80,13 @@ uploads raw video to POST /api/session/stop (X-Session-Id, streamed to <id>.part
 saves <id>.webm/.jpg/.json in recordings/ (gitignored). History sidebar = recordings; click -> <dialog>
 player (synced captions, seek list; Infinity-duration fix via currentTime=1e101). Served with Range.
 Verified end-to-end in headless Chrome with a fake cv2.VideoCapture (scratchpad e2e harness).
+Extra (team asked, 2026-12-21): LLM sentence step `src/llm.py` between Mapping and Display.
+Gemma 4 E4B (`gemma4:e4b`) via local Ollama (127.0.0.1:11434, stdlib urllib, no new pip package),
+NOT trained, prompt only. ENGLISH ONLY for now (Malayalam stays word by word from signs.json;
+Malayalam LLM output comes later with the Malayalam letter dataset). SentenceRefiner = background
+thread, newest request wins, cache; raw words shown until ready / if Ollama down / --no-llm.
+Page shows "Signed: <raw words>" under the sentence + LLM status; recordings save english=LLM
+sentence, signed=raw. Single word -> WORD_PROMPT (spelling only; a 3B model turned "WATR" into a
+question with the sentence prompt). Answers > 2*words+LLM_EXTRA_WORDS are rejected.
+Tested live with qwen2.5:3b-instruct (gemma4:e4b not yet pulled here); 220 tests.
 Optional later: ISL-CSLTR sentence-level signing (stretch goal).

@@ -39,7 +39,7 @@ Without a trained model the page says **Demo mode** everywhere, and **Simulate a
 | `clock(iso)` | ISO time → local clock time. | str | str | `historyItem`, `historyText` |
 | `gestureName(label)` | `"thank_you"` → `"THANK YOU"`. | str | str | `render` |
 | `setPill(pill, level, text)` | Sets a status pill's colour and text. | element, level, str | none | `render` |
-| `render()` | Redraws everything from the latest state (video on/off, pills, buttons, output, details). | none | none | `poll`, `action`, language switch |
+| `render()` | Redraws everything from the latest state (video on/off, pills, buttons, output, details). Under the English sentence it shows the raw words ("Signed: …") when the LLM rewrote them, and a one-line LLM status (`#llm-note`). | none | none | `poll`, `action`, language switch |
 | `renderSpell(s)` | Spell mode: shows or hides the spell-only controls, hides "Simulate a sign" (Words mode only), sets the demo banner text for the mode, highlights the mode switch, and fills the spell bar (words, current word, held letter + progress). | state | none | `render` |
 | `signName(sample)` | Display name of a sign (`nothing` has no English text). | sample entry | str | `renderRecord`, `renderRecordTable` |
 | `renderRecord()` | Record page: sign list, countdown / REC overlay on the video, hands pill, buttons, message, totals. | none | none | `render` |

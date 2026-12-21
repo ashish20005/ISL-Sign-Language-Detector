@@ -249,6 +249,9 @@ code { background: var(--violet-soft); color: var(--violet); padding: 1px 6px; b
 }
 .output-box p { margin: 0; color: var(--ink); font-size: clamp(26px, 3vw, 38px); font-weight: 700; line-height: 1.35; }
 .output-box p.placeholder { color: #a3a5c0; font-size: 20px; font-weight: 500; }
+.output-box p.output-signed { margin-top: 10px; color: var(--muted); font-size: 15px; font-weight: 500; }
+.llm-note { margin: 8px 2px 0; color: var(--muted); font-size: 13px; }
+.llm-note.warn { color: #9a5b00; }
 .output-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; }
 .detail-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
 .detail { border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 14px; min-width: 0; }

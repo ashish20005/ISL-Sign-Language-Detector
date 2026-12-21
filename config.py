@@ -115,6 +115,22 @@ CAMERA_INDEX = 0                          # default webcam
 FRAME_WIDTH = 640
 FRAME_HEIGHT = 480
 
+# ---------------------------------------------------------------- language model (src/llm.py)
+# A local LLM turns the raw recognised words into one natural English
+# sentence (fixes fingerspelling mistakes, ISL word order, adds "is/the/a").
+# It runs in Ollama on this computer, so the project stays offline.
+# Setup once:  ollama pull gemma4:e4b
+# If Ollama is not running, the raw words are shown, exactly as before.
+LLM_ENABLED = True
+LLM_MODEL = "gemma4:e4b"                  # change here to try another model (e.g. "gemma4:e2b")
+OLLAMA_URL = "http://127.0.0.1:11434"     # Ollama's default address (this computer only)
+LLM_TIMEOUT_SECONDS = 120                 # first answer can be slow while the model loads
+LLM_KEEP_ALIVE = "30m"                    # keep the model in memory between sentences
+LLM_TEMPERATURE = 0.2                     # low = steady, predictable sentences
+LLM_MAX_TOKENS = 60                       # one short sentence is enough
+LLM_EXTRA_WORDS = 3                       # reject answers longer than 2 x words + this (made up)
+LLM_CACHE_SIZE = 500                      # remembered sentences before the cache is emptied
+
 # ---------------------------------------------------------------- website (src/web_server.py)
 WEB_DIR = ROOT_DIR / "web"                # the SignBridge page: index.html, style.css, app.js
 WEB_HOST = "127.0.0.1"                    # serve only to this computer (the page shows the webcam)

@@ -20,7 +20,8 @@ Final-year B.Tech project, Department of Information Technology, Rajagiri School
 2. **Landmarks**: MediaPipe finds 21 points on each hand. We make the points relative to the wrist and scale them by hand size, giving 2 × 21 × 3 = **126 numbers** per frame.
 3. **Recognition**: an LSTM neural network looks at the last **30 frames** and decides which sign was made.
 4. **Mapping**: `signs.json` gives the English and Malayalam text for that sign.
-5. **Display**: the webcam feed is shown with the hand skeleton and a running sentence in both languages.
+5. **Language (LLM)**: a local LLM, **Gemma 4 E4B** run by **Ollama** on this computer, turns the raw English words into one natural sentence. It fixes fingerspelling mistakes (`WATR` → water) and ISL word order (`WATER WHERE` → "Where is the water?"). The LLM is not trained; it only gets instructions. English only for now; Malayalam still comes word by word from `signs.json`.
+6. **Display**: the webcam feed is shown with the hand skeleton and a running sentence in both languages.
 
 "Bilingual" means **bilingual output**. ISL is one sign language, so one model recognises the signs and the two languages come from `signs.json`.
 
@@ -31,6 +32,12 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m pytest            # all tests should pass
 ```
+
+**Optional: the sentence LLM.** Install [Ollama](https://ollama.com), then download the model once (about 9.6 GB):
+```
+ollama pull gemma4:e4b
+```
+Keep the Ollama app running. If it isn't running (or you start with `--no-llm`), the translator simply shows the raw words. To try another model, change `LLM_MODEL` in `config.py`.
 
 ## Step-by-step workflow
 Run these from this folder.

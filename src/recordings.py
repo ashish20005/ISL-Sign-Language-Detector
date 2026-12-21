@@ -14,7 +14,8 @@ happened, and this file stores both in config.RECORDINGS_DIR:
          "thumb": "20261215-163012.jpg",
          "items": [{"t": 3.2, "label": "HELLO", "en": "HELLO", "ml": "നമസ്കാരം",
                     "confidence": 0.99, "demo": false}, ...],
-         "english": "HELLO ...", "malayalam": "നമസ്കാരം ..."}
+         "english": "Hello ...",     # the LLM's sentence (or the raw words if it is off)
+         "signed": "HELLO ...", "malayalam": "നമസ്കാരം ..."}
 
 The id is the start time, so names sort by date. Only names that match the
 id pattern are ever read, served or deleted, so a request can never reach a
@@ -120,7 +121,8 @@ def save_session(folder, session, video_path, extension):
 
     Args:
         folder: the recordings folder.
-        session: dict with id, name, started, duration, mode, items and thumb_jpeg (bytes or None).
+        session: dict with id, name, started, duration, mode, items, thumb_jpeg
+            (bytes or None) and optionally sentence (the LLM's English sentence).
         video_path: the uploaded video (a temporary file in `folder`); it is moved.
         extension: "webm" or "mp4".
     Returns:
@@ -147,7 +149,9 @@ def save_session(folder, session, video_path, extension):
         "video": video_name,
         "thumb": thumb_name,
         "items": items,
-        "english": joined_text(items, "en"),
+        # English: the LLM's sentence (src/llm.py) when there is one, else the raw words
+        "english": session.get("sentence") or joined_text(items, "en"),
+        "signed": joined_text(items, "en"),               # the raw words, before the LLM
         "malayalam": joined_text(items, "ml"),
     }
     tmp = folder / f"{sid}.json.tmp"

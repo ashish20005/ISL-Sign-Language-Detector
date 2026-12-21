@@ -192,7 +192,12 @@
             below are sample data, not real recognition of your gestures.</span></span>
         </div>
 
-        <div class="output-box"><p id="output-text"></p></div>
+        <div class="output-box">
+          <p id="output-text"></p>
+          <!-- the raw recognised words, shown when the LLM rewrote them into a sentence -->
+          <p class="output-signed" id="output-signed" hidden></p>
+        </div>
+        <p class="llm-note" id="llm-note"></p>
 
         <div class="output-actions">
           <button class="btn btn-dark" data-copy><i data-icon="copy"></i>Copy</button>

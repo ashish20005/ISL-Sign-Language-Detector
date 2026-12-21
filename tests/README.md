@@ -23,6 +23,7 @@ From the `isl-translator/` folder:
 | `test_speller.py` | Holding letters, repeats, word gaps and editing in `src/speller.py`. |
 | `test_recordings.py` | Ids, saving, listing, deleting, safe file names and Range parsing in `src/recordings.py`. |
 | `test_translator.py` | Sign lookups and error messages in `src/translator.py`. |
+| `test_llm.py` | The LLM sentence step in `src/llm.py` with a fake Ollama: prompts, reply cleaning, background thread, fallbacks, and the website engine. |
 | `test_render.py` | The font loads, text is drawn, and Malayalam conjuncts are shaped. |
 | `test_app.py` | Prediction smoothing, the sentence buffer and the FPS counter in `src/app.py`. |
 | `test_web_app.py` | The status line, subtitle HTML and demo fallback of the Streamlit page in `src/web_app.py`. |
@@ -124,6 +125,24 @@ From the `isl-translator/` folder:
 | `test_check_labels_lists_missing` | The error message names the missing label. | `Translator.check_labels` |
 | `test_entry_without_malayalam_is_rejected` | A JSON entry without `ml` is rejected. | `Translator.__init__` |
 | `test_real_signs_have_non_empty_text` | Every sign except `nothing` has visible text. | `Translator.translate` |
+
+## `test_llm.py`
+No Ollama needed: `FakeClient` answers instead of the model.
+| Function | What it checks | Tests |
+|---|---|---|
+| `FakeClient` | Helper: stands in for `OllamaClient` (answers from a dict, can fail or be "not running", counts calls). | used below |
+| `wait_for(refiner, words, timeout)` | Helper: waits until the background thread has answered. | used below |
+| `test_build_prompt_is_upper_case_words` | Words become `"WATER WHERE ->"`. | `build_prompt` |
+| `test_single_word_gets_the_spelling_prompt` | One word gets `WORD_PROMPT` and no arrow; several get `SYSTEM_PROMPT`. | `system_prompt`, `build_prompt` |
+| `test_clean_reply_strips_quotes_prefix_and_extra_lines` | Quotes, "Sentence:", echoed input, thinking tags and extra lines are removed. | `clean_reply` |
+| `test_clean_reply_rejects_empty_and_too_long` | Empty and much-too-long answers give `None`. | `clean_reply` |
+| `test_refiner_gives_the_sentence_in_the_background` | The answer arrives from the thread; the same words are not asked twice. | `SentenceRefiner.request/result` |
+| `test_refiner_off_or_unavailable_gives_none` | LLM off or Ollama missing: no sentence, right status. | `SentenceRefiner` |
+| `test_refiner_error_keeps_raw_words_and_reports_it` | A connection error gives `None` and an error message. | `SentenceRefiner.refine_now` |
+| `test_refine_now_waits_for_the_answer` | `refine_now` returns the sentence. | `SentenceRefiner.refine_now` |
+| `test_check_reports_ollama_not_running` | A closed port gives "not running". | `OllamaClient.check` |
+| `test_engine_shows_llm_sentence_and_raw_words` | The page gets the LLM sentence as `english`, the raw words as `signed`, Malayalam unchanged. | `Engine.lines/snapshot` |
+| `test_engine_without_llm_shows_raw_words` | Without a refiner, `english` = the raw words and the state is `off`. | `Engine` |
 
 ## `test_render.py`
 | Function | What it checks | Tests |

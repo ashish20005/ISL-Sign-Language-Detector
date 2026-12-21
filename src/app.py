@@ -7,6 +7,7 @@ Whole pipeline, every frame:
     Recognition  when the window is full, the LSTM gives one probability per sign
     Smoothing    accept a sign only if it is confident AND stable (see PredictionSmoother)
     Mapping   label -> English + Malayalam (signs.json)
+    Language  a local LLM (src/llm.py) turns the English words into a sentence
     Display   feed + hand skeleton + current sign + two subtitle lines (EN / ML)
 
 Keys:  q quit   c clear sentence   space pause/resume   s save screenshot
@@ -127,6 +128,10 @@ class SentenceBuffer:
         """Empty the sentence."""
         self.english, self.malayalam = [], []
 
+    def recent_english(self):
+        """The English words shown on screen (the last max_words), as a list."""
+        return self.english[-self.max_words:]
+
     def lines(self):
         """
         Text for the two subtitle lines.
@@ -228,6 +233,8 @@ def parse_args(argv=None):
     p.add_argument("--threshold", type=float, default=config.CONFIDENCE_THRESHOLD)
     p.add_argument("--stable", type=int, default=config.STABLE_PREDICTIONS)
     p.add_argument("--models-dir", type=Path, default=config.MODELS_DIR)
+    p.add_argument("--no-llm", action="store_true",
+                   help="don't use the LLM; show the raw words (see src/llm.py)")
     p.add_argument("--demo", action="store_true",
                    help="preview the UI without a trained model (no recognition; "
                         "keys 1-5 add sample words)")
@@ -249,6 +256,7 @@ def run(args):
     import keras
 
     from src.landmarks import LandmarkExtractor
+    from src.llm import SentenceRefiner
     from src.speech import Speaker
     from src.translator import Translator
 
@@ -269,6 +277,8 @@ def run(args):
     sentence = SentenceBuffer()
     fps = FpsCounter()
     speaker = Speaker()
+    refiner = SentenceRefiner(enabled=config.LLM_ENABLED and not args.no_llm)
+    print(f"LLM ({config.LLM_MODEL}): {refiner.start()}")
     window = deque(maxlen=config.SEQ_LEN)     # sliding window of the last 30 frames
     current, confidence = None, 0.0
     paused = False
@@ -313,7 +323,11 @@ def run(args):
                     if accepted:
                         sentence.add(*translator.translate(accepted))
 
-            frame = draw_ui(frame, current, confidence, sentence.lines(),
+            # English line: the LLM's sentence once ready, else the raw words
+            english, malayalam = sentence.lines()
+            refiner.request(sentence.recent_english())   # runs in the background
+            english = refiner.result(sentence.recent_english()) or english
+            frame = draw_ui(frame, current, confidence, (english, malayalam),
                             fps.tick(), paused, len(window), demo=args.demo)
             cv2.imshow("ISL Translator (q quit, c clear, space pause, s screenshot, t speak)", frame)
 
@@ -332,7 +346,7 @@ def run(args):
                 cv2.imwrite(str(path), frame)
                 print(f"Saved {path}")
             elif key == ord("t"):
-                speaker.say(*sentence.lines())
+                speaker.say(english, malayalam)
             elif args.demo and ord("1") <= key < ord("1") + len(DEMO_WORDS):
                 sentence.add(*translator.translate(DEMO_WORDS[key - ord("1")]))
 

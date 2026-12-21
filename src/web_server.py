@@ -44,6 +44,7 @@ import config  # noqa: E402
 from src.app import PredictionSmoother, SentenceBuffer  # noqa: E402
 from src.collect_data import next_sample_index  # noqa: E402
 from src.landmarks import hand_coverage  # noqa: E402
+from src.llm import SentenceRefiner  # noqa: E402
 from src.speller import Speller, load_letters_model, malayalam_for  # noqa: E402
 from src import recordings  # noqa: E402
 from src.web_app import load_model  # noqa: E402
@@ -302,7 +303,7 @@ class Engine:
     def __init__(self, model, labels, translator, speaker, camera_index=config.CAMERA_INDEX,
                  threshold=config.CONFIDENCE_THRESHOLD, stable=config.STABLE_PREDICTIONS,
                  data_dir=config.DATA_DIR, letters_model=None, letter_labels=(), mode=None,
-                 recordings_dir=config.RECORDINGS_DIR):
+                 recordings_dir=config.RECORDINGS_DIR, refiner=None):
         """
         Args:
             model: trained Keras model, or None for demo mode.
@@ -317,6 +318,8 @@ class Engine:
             mode: "words" (the LSTM) or "spell" (letters). None = "spell" if only
                 the letters model exists, else "words".
             recordings_dir: where session recordings are saved (src/recordings.py).
+            refiner: src.llm.SentenceRefiner that turns the words into an
+                English sentence, or None (LLM off: the raw words are shown).
         """
         self.model = model
         self.labels = list(labels)
@@ -326,6 +329,7 @@ class Engine:
         self.threshold = threshold
         self.letters_model = letters_model
         self.speller = Speller(letter_labels)
+        self.refiner = refiner if refiner is not None else SentenceRefiner(enabled=False)
         if mode is None:
             mode = "spell" if (model is None and letters_model is not None) else "words"
         if mode not in ("words", "spell"):
@@ -378,19 +382,40 @@ class Engine:
             return self.letters_model is None
         return self.model is None
 
-    def lines(self):
+    def raw_lines(self):
         """
-        The text to show, copy and speak: (english, malayalam).
+        The recognised words as they are, before the LLM (lock held):
+        (english, malayalam, finished_words).
         Words mode: the LSTM sentence. Spell mode: the spelled words (Malayalam
         only for words that are in signs.json; other words stay in English).
+        finished_words = the shown words the LLM may turn into a sentence (a
+        word still being spelled is not finished yet).
         """
+        n = config.MAX_SENTENCE_WORDS                  # the subtitle shows only the newest words
         if self.mode == "spell":
             current = [self.speller.current] if self.speller.current else []
             words = self.speller.words + current
             ml = [malayalam_for(w, self.translator.mapping) for w in self.speller.words] + current
-            n = config.MAX_SENTENCE_WORDS              # same limit as the Words mode subtitle
-            return " ".join(words[-n:]), " ".join(ml[-n:])
-        return self.sentence.lines()
+            keep = n - len(current)
+            finished = self.speller.words[-keep:] if keep > 0 else []
+            return " ".join(words[-n:]), " ".join(ml[-n:]), finished
+        english, malayalam = self.sentence.lines()
+        return english, malayalam, self.sentence.english[-n:]
+
+    def lines(self):
+        """
+        The text to show, copy and speak: (english, malayalam).
+        English is the LLM's sentence (src/llm.py) once it is ready, else the
+        raw words. Malayalam stays word by word from signs.json (for now).
+        """
+        english, malayalam, finished = self.raw_lines()
+        self.refiner.request(finished)                 # cheap; the LLM runs in its own thread
+        sentence = self.refiner.result(finished)
+        if sentence is None:
+            return english, malayalam
+        if self.mode == "spell" and self.speller.current:
+            sentence += " " + self.speller.current     # the word being spelled, still raw
+        return sentence, malayalam
 
     def camera_on(self):
         """True while the webcam thread is running."""
@@ -411,6 +436,7 @@ class Engine:
                                                self.current, self.confidence,
                                                self.window_fill, self.hands, self.threshold)
             english, malayalam = self.lines()
+            signed = self.raw_lines()[0]
             last = self.history[-1] if self.history else None
             return {
                 "demo": self.demo,
@@ -429,6 +455,8 @@ class Engine:
                 "error": self.error,
                 "english": english,
                 "malayalam": malayalam,
+                "signed": signed,                        # the raw words, before the LLM
+                "llm": self.refiner.status(),
                 "last": last,
                 "speech": bool(getattr(self.speaker, "enabled", False)),
                 "history": list(self.history),
@@ -634,6 +662,9 @@ class Engine:
             if s["thumb_jpeg"] is None:
                 s["thumb_jpeg"] = self.jpeg        # shorter than 1 s: the last frame
             s["duration"] = s["ended"] - s["t0"]
+        # The whole translation as one English sentence (waits for the LLM;
+        # None if it is off, and then the raw words are saved).
+        s["sentence"] = self.refiner.refine_now([item["en"] for item in s["items"]])
         return recordings.save_session(self.recordings_dir, s, video_path, extension)
 
     def discard_session(self):
@@ -1269,6 +1300,8 @@ def parse_args(argv=None):
     p.add_argument("--recordings-dir", type=Path, default=config.RECORDINGS_DIR,
                    help="where session recordings are saved")
     p.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    p.add_argument("--no-llm", action="store_true",
+                   help="don't use the LLM; show the raw words (see src/llm.py)")
     return p.parse_args(argv)
 
 
@@ -1290,10 +1323,12 @@ def main(argv=None):
     letters_model, letter_labels = load_letters_model(args.models_dir)
     if letters_model is not None:
         print(f"Letters model loaded ({len(letter_labels)} letters/digits): Spell mode available.")
+    refiner = SentenceRefiner(enabled=config.LLM_ENABLED and not args.no_llm)
+    print(f"LLM ({config.LLM_MODEL}): {refiner.start()}")
     engine = Engine(model, labels, translator, Speaker(), camera_index=args.camera,
                     threshold=args.threshold, stable=args.stable, data_dir=args.data_dir,
                     letters_model=letters_model, letter_labels=letter_labels,
-                    recordings_dir=args.recordings_dir)
+                    recordings_dir=args.recordings_dir, refiner=refiner)
     server = make_server(engine, port=args.port)
     url = f"http://localhost:{server.server_address[1]}"
     print(f"SignBridge is running at {url}  (Ctrl+C to stop)")

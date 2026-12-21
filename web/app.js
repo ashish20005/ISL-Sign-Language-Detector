@@ -270,6 +270,21 @@ function render() {
   out.textContent = text || (!s.camera_on ? "Your translation will appear here"
     : spelling ? "Spell a word with letter signs…" : "Sign in front of the camera…");
   out.classList.toggle("placeholder", !text);
+  // LLM (src/llm.py): show the raw words under the sentence, so nothing it
+  // changed is hidden, and a one-line status of the language model.
+  const signed = $("#output-signed");
+  const rewritten = lang === "en" && s.signed && s.english !== s.signed;
+  signed.hidden = !rewritten;
+  signed.textContent = rewritten ? `Signed: ${s.signed}` : "";
+  const note = $("#llm-note");
+  const llm = s.llm || { state: "off" };
+  note.textContent = {
+    off: "",
+    unavailable: `Sentence AI off: ${llm.message} (showing the raw words).`,
+    busy: `Sentence AI (${llm.model}): writing the sentence…`,
+    ready: `Sentence AI (${llm.model}) on: the English sentence is written by the local LLM.`,
+  }[llm.state] || "";
+  note.classList.toggle("warn", llm.state === "unavailable");
   $("#full-caption").textContent = spelling ? "" : text;   // Spell mode uses the spell bar
   $("#full-caption").lang = lang;
 
