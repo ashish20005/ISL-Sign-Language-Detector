@@ -225,6 +225,7 @@ code { background: var(--violet-soft); color: var(--violet); padding: 1px 6px; b
 .control-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
 .hint { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; color: var(--muted); font-size: 13px; }
 .hint .icon { width: 15px; height: 15px; }
+.spell-debug { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .fps-text { margin-left: auto; }
 .error-text { margin: 10px 0 0; color: var(--red); font-weight: 500; }
 
@@ -297,6 +298,7 @@ code { background: var(--violet-soft); color: var(--violet); padding: 1px 6px; b
 /* ---------------------------------------------------------------- record page */
 .record-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 24px; align-items: start; }
 .control-row-2 { grid-template-columns: 1fr 1fr; }
+.control-row-3 { grid-template-columns: repeat(3, 1fr); }
 .rec-overlay {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   min-width: 300px; padding: 18px 28px; border-radius: 16px; text-align: center;

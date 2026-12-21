@@ -114,6 +114,8 @@ From the `isl-translator/` folder:
 | `test_mirror_twice_gives_original` | Mirroring twice gives back the original vector. | `mirror_vector` |
 | `test_augment_keeps_missing_hand_zero` | A missing hand stays exactly zero after augmentation. | `augment_vector` |
 | `test_augment_vectors_counts` | `copies=2` gives three times the rows, with the labels kept. | `augment_vectors` |
+| `test_load_own_letters_splits_whole_recordings` | Own recordings: frames without a hand are dropped, unknown folders ignored, whole files go to train/val/test (4.npy and 9.npy → test), never in two parts. | `load_own_letters` |
+| `test_load_own_letters_without_folder` | A missing own-recordings folder gives empty parts. | `load_own_letters` |
 | `test_letters_model_shape_and_probabilities` | Input (None, 126) → output (None, 35), and each row adds up to 1. | `build_letters_model` |
 
 ## `test_translator.py`
@@ -221,6 +223,10 @@ Uses the engine in demo mode (no model, no webcam) with `data_dir` in pytest's t
 | `test_spell_mode_is_default_when_only_letters_model_exists` | With only a letters model, the page starts in Spell mode and isn't in demo mode. | `Engine` |
 | `test_spelling_a_known_word_gives_malayalam` | Spelling W-A-T-E-R (fake model) gives "WATER" / "വെള്ളം" and a history entry. | `spell_frame`, `lines` |
 | `test_space_backspace_and_clear` | Backspace deletes a letter, Space ends the word, Clear empties the text. | `spell_space`, `spell_backspace`, `clear` |
+| `test_repeat_letter_action` | The Repeat letter action turns "HEL" into "HELL". | `spell_repeat` |
+| `test_record_page_records_a_letter_for_train_letters` | Recording "letter:W" saves `letters/W/0.npy` (not in the word folders), is counted, and Undo removes it. | `start_recording`, `record_frame`, `undo_last_sample` |
+| `test_record_page_rejects_unknown_letters` | A letter the model doesn't have, or any letter without a letters model, is refused. | `start_recording` |
+| `test_letter_debug_lists_top_letters_and_slots` | `letter_debug` lists the most likely letters in order and the filled hand slots; no hand → empty list. | `letter_debug` |
 | `test_spell_status_texts` | Spell-mode pill: no model → off; no hands → "Show a letter". | `spell_status` |
 | `test_http_mode_switch` | `POST /api/mode` switches modes and rejects unknown modes with 400. | handler, `set_mode` |
 | `test_engine_rejects_unknown_mode` | `Engine(mode="x")` raises `ValueError`. | `Engine` |
@@ -274,6 +280,9 @@ Uses the engine in demo mode (no model, no webcam) with `data_dir` in pytest's t
 | `test_word_confidence_is_its_least_sure_letter` | A word ended by lowering the hands gets its least sure letter's confidence, not 0. | `Speller.finish_word` |
 | `test_backspace_keeps_confidences_in_step` | Letter confidences stay in step with the text through Backspace and reopening a word. | `Speller.backspace` |
 | `test_view_shows_only_the_latest_words` | The spell bar shows only the latest words (the current word counts as one). | `Speller.view` |
+| `test_repeat_letter_by_relaxing_the_hand` | Relaxing the hand in view for 0.5 s lets the same letter be added again ("LL"). | `Speller.update` |
+| `test_short_confidence_dip_does_not_double_a_letter` | A confidence dip shorter than `RELAX_SECONDS` doesn't add the held letter again. | `Speller.update` |
+| `test_repeat_letter_button` | Repeat letter doubles the last letter; does nothing on an empty word. | `Speller.repeat_letter` |
 | `test_http_frame_is_empty_while_camera_off` | `/frame.jpg` answers 204 (no frame) while the camera is off. | handler |
 | `test_wait_for_frame_gives_only_newer_frames` | A frame is returned only if it is newer than the one the page has. | `Engine.wait_for_frame` |
 

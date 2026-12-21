@@ -74,7 +74,22 @@ For `nothing`, rest your hands, scratch your head, move randomly, or step out of
 .venv\Scripts\python src\train_letters.py --images-dir C:\path\to\ISL\data              # full run
 ```
 Output: `models/isl_letters.keras` plus `reports/letters_*`. Extracted landmarks are cached in `data_letters/` (not in git).
-The website then offers **Spell mode**: hold a letter for about a second to add it, lower your hands for 1 s to end the word, and the spelled words appear as a subtitle at the bottom of the video.
+The website then offers **Spell mode**: hold a letter for about a second to add it, lower your hands for 1 s to end the word, and the spelled words appear as a subtitle at the bottom of the video. To repeat a letter, relax your hand for a moment (or press **Repeat letter**).
+
+**Letters that don't work for you (e.g. C, P, Q):** the image dataset shows only one person's hands. Record your own: on the **Record** page pick e.g. *Letter C* under "Letters", about 20 samples, and hold the letter still during each REC. Samples go to `data_letters_own/<letter>/` (not in git). Run `train_letters.py` again (fast: the dataset landmarks are cached); `reports/letters_metrics.md` then also shows the accuracy on your own recordings that were held back from training. The Spell-mode line "Model sees: ..." shows the top 3 letters live.
+
+**4c. (Optional) Train the Malayalam letter model**
+
+The Malayalam letter images come from `C:\Users\ashis\Downloads\image_data_2.zip` (about 1 GB, `config.MALAYALAM_LETTERS_ZIP`). It holds 12,000 `.jpg` images in 60 folders of 200: 57 Malayalam letters (`A`, `Aa`, `Ka`, `Kha`, `Zha`, …) plus `Nothing`, `Space` and `R`. It is unzipped to `raw/malayalam_letters/<letter>/<n>.jpg` (`config.MALAYALAM_LETTERS_DIR`, not in git). Train it with the same script:
+```
+.venv\Scripts\python src\train_letters.py --language malayalam --limit 50   # quick test
+.venv\Scripts\python src\train_letters.py --language malayalam              # full run
+```
+Everything is kept apart from the English model, because both datasets have a letter called `A`. The landmark cache goes to `data_letters_ml/`, your own recordings are read from `data_letters_own_ml/`, the model is saved as `models/isl_letters_ml.keras` and `models/letters_ml_labels.json`, and the reports are `reports/letters_ml_*`.
+
+From the full dataset, MediaPipe finds a hand in 11,056 of the 12,000 images. `Nothing` has no hand in any image, so it is left out automatically (the live app already treats "no hand" as a gap). `Ii` (13 images with a hand) and `Irr` (43) are weak, and recording these on your own hands will help. Recording these on the website's **Record** page (group *Malayalam letters*) saves them in `data_letters_own_ml/`.
+
+**Malayalam in Spell mode.** When both letter models are trained, Spell mode shows a switch: **English letters (A–Z, 1–9)** or **മലയാളം letters**. With Malayalam letters, the spelled word is written in Malayalam script, for example `Ka` + `Aa` + `La` → **കാല**. A vowel signed right after a consonant joins it as a vowel sign (ക + ആ = കാ), and the **Space** sign ends the word. The English line shows the same word in Latin letters (`kaaala`). The sentence LLM is skipped here because it is English only. Consonant clusters (such as ക്ക) can't be spelled yet: consonants are written one after the other. Which letter each label writes is set in [`malayalam_letters.json`](malayalam_letters.json). The labels listed there under `unsure` (`E_`, `Ee_`, `U_`, `Uu_`, `In`, `Ill`, `Ilh`, `Irr`, `R`) are guesses or still unknown, so please check them. An unknown label is shown as its name in brackets, such as `[E_]`.
 
 **5. Run the live translator**
 ```

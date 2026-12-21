@@ -65,11 +65,18 @@ image dataset (user's copy: 35 folders x 1200 jpgs, ~128x128). Same LandmarkExtr
 (static_image_mode, mirrored); ~97% of images get a hand; 8 worker processes (16 GB RAM);
 cache in data_letters/. Trained: 99.95% random-split test acc (optimistic; Q only 381/1200 detected).
 Website Spell mode: src/speller.py (hold 0.8 s = add letter; once per hold; no-hand gaps < RELEASE_SECONDS
-0.25 s are tracking dropouts and ignored; >= 0.25 s = hand lowered (repeat allowed); 1 s = end word;
+0.25 s are tracking dropouts and ignored; >= 0.25 s = hand lowered (repeat allowed); hand in view with no confident letter
+>= RELAX_SECONDS 0.4 s also releases (user report: repeats didn't work by lowering); Repeat letter button (spell/repeat); 1 s = end word;
 Space/Backspace keep last_added so a held letter isn't re-added; interrupt() when spelling resumes) + Engine.mode "spell"/"words"
 (spell default when only the letters model exists) + spell bar at the bottom of the video. Verified by
 feeding dataset images through Engine.spell_frame ("HELLO WATER ISL2" with a dropped frame per letter); live webcam spelling NOT yet run by user.
 Not in app.py (desktop) yet.
+C/P/Q not recognised live (user report 2026-12-21). Checked offline: NOT handedness (training already mirrors),
+model robust to +-30 deg tilt; dataset = ONE signer/background, P and Q are overlapping two-hand signs (Q: MediaPipe
+finds 1 hand max; E's one hand alone = C). "Try each hand alone" fallback rejected: 35% confident-wrong.
+Fix: Record page can record letters ("letter:C" -> data_letters_own/C/<n>.npy, gitignored); train_letters.py
+--own-dir adds them (whole files split train/val/test, train x OWN_LETTERS_REPEAT) and reports own-test accuracy.
+Spell mode shows a debug line (letter_debug: top 3 + hand slots).
 Named translations: Start Camera/Start Translation -> name dialog -> session/start {name} (clean_name;
 server clears sentence+speller, translating=True; translating is False by default). Stop Translation or
 Stop Camera -> _end_session -> saved under the name. Each new translation starts empty (user's request).
@@ -83,7 +90,13 @@ Verified end-to-end in headless Chrome with a fake cv2.VideoCapture (scratchpad 
 Extra (team asked, 2026-12-21): LLM sentence step `src/llm.py` between Mapping and Display.
 Gemma 4 E4B (`gemma4:e4b`) via local Ollama (127.0.0.1:11434, stdlib urllib, no new pip package),
 NOT trained, prompt only. ENGLISH ONLY for now (Malayalam stays word by word from signs.json;
-Malayalam LLM output comes later with the Malayalam letter dataset). SentenceRefiner = background
+Malayalam LLM output comes later with the Malayalam letter dataset). Malayalam letters: zip
+config.MALAYALAM_LETTERS_ZIP (C:\Users\ashis\Downloads\image_data_2.zip) unzipped to
+raw/malayalam_letters/<letter>/<n>.jpg, 60 classes x 200 (incl. Nothing/Space/R).
+`train_letters.py --language malayalam` (config.LETTER_LANGUAGES) -> separate cache data_letters_ml/,
+own dir data_letters_own_ml/, models/isl_letters_ml.keras + letters_ml_labels.json, reports/letters_ml_*.
+11,056/12,000 images have a hand; Nothing has none -> dropped by drop_empty_labels(); Ii 13, Irr 43.
+Full run 2026-12-21: 99.82% test (1659 imgs, 59 classes, 41 epochs); Ii 1/2, Sha/Shha/Irr ~92-97%. In Spell mode (2026-12-21): Engine.letter_models per language, set_letters_language, POST /api/letters; Speller keeps words as label lists (word_tokens/current_tokens; words/current = writer.script); MalayalamWriter + malayalam_letters.json (unsure: E_ Ee_ U_ Uu_ null; In/Ill/Ilh/R chillu + Irr=ഋ are guesses, ask team); LLM skipped for Malayalam spelling; Record page letter_ml:<label> -> data_letters_own_ml/. SentenceRefiner = background
 thread, newest request wins, cache; raw words shown until ready / if Ollama down / --no-llm.
 Page shows "Signed: <raw words>" under the sentence + LLM status; recordings save english=LLM
 sentence, signed=raw. Single word -> WORD_PROMPT (spelling only; a 3B model turned "WATR" into a

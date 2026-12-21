@@ -45,7 +45,7 @@ from src.app import PredictionSmoother, SentenceBuffer  # noqa: E402
 from src.collect_data import next_sample_index  # noqa: E402
 from src.landmarks import hand_coverage  # noqa: E402
 from src.llm import SentenceRefiner  # noqa: E402
-from src.speller import Speller, load_letters_model, malayalam_for  # noqa: E402
+from src.speller import Speller, load_letters_model, make_writer, malayalam_for  # noqa: E402
 from src import recordings  # noqa: E402
 from src.web_app import load_model  # noqa: E402
 
@@ -112,13 +112,42 @@ def spell_status(camera_on, translating, has_model, hands, spell,
     if not hands:
         if spell["current"]:
             return "Hands down: finishing the word…", "idle"
+        if spell.get("language") == "malayalam":
+            return "Show a Malayalam letter", "idle"
         return "Show a letter (A–Z, 1–9)", "idle"
     letter, confidence = spell["letter"], spell["confidence"]
     if letter is None or confidence < threshold:
         return "Hold the letter steady…", "busy"
+    name = letter
+    if spell.get("language") == "malayalam" and spell.get("symbol"):
+        name = f"{letter} {spell['symbol']}"          # e.g. "Ka ക"
     if spell["progress"] >= 1.0:
-        return f"Added: {letter}. Next letter, or lower your hands", "good"
-    return f"Holding: {letter} ({confidence * 100:.0f}%)", "busy"
+        if letter == "Space":
+            return "Space: word finished. Next letter", "good"
+        return f"Added: {name}. Next letter, or lower your hands", "good"
+    return f"Holding: {name} ({confidence * 100:.0f}%)", "busy"
+
+
+def letter_debug(features, probabilities, labels, top=3):
+    """
+    What the letters model sees in one frame (the Spell-mode debug line), to
+    find out why a letter is not recognised live.
+
+    Args:
+        features: (NUM_FEATURES,) landmark vector (slot 1 = "Left" hand, slot 2 = "Right").
+        probabilities: (num_letters,) model output, or None when no hand is seen.
+        labels: letter labels in model-output order.
+        top: how many of the most likely letters to list.
+    Returns:
+        dict {"top": [{"letter": "C", "p": 0.42}, ...], "slots": [bool, bool]}.
+    """
+    hand = config.HAND_FEATURES
+    slots = [bool(np.any(features[:hand])), bool(np.any(features[hand:2 * hand]))]
+    best = []
+    if probabilities is not None:
+        for i in np.argsort(probabilities)[::-1][:top]:
+            best.append({"letter": labels[int(i)], "p": round(float(probabilities[i]), 3)})
+    return {"top": best, "slots": slots}
 
 
 def full_speed_on_windows():
@@ -303,7 +332,10 @@ class Engine:
     def __init__(self, model, labels, translator, speaker, camera_index=config.CAMERA_INDEX,
                  threshold=config.CONFIDENCE_THRESHOLD, stable=config.STABLE_PREDICTIONS,
                  data_dir=config.DATA_DIR, letters_model=None, letter_labels=(), mode=None,
-                 recordings_dir=config.RECORDINGS_DIR, refiner=None):
+                 letters_dir=config.OWN_LETTERS_DIR,
+                 recordings_dir=config.RECORDINGS_DIR, refiner=None,
+                 ml_letters_model=None, ml_letter_labels=(),
+                 ml_letters_dir=config.MALAYALAM_OWN_LETTERS_DIR, letters_language=None):
         """
         Args:
             model: trained Keras model, or None for demo mode.
@@ -313,6 +345,8 @@ class Engine:
             camera_index: which webcam OpenCV should open.
             threshold, stable: settings for the PredictionSmoother.
             data_dir: where the Record page saves samples (data/<sign>/<n>.npy).
+            letters_dir: where it saves LETTER samples (data_letters_own/<letter>/<n>.npy),
+                used by train_letters.py together with the image dataset.
             letters_model: fingerspelling model from train_letters.py, or None.
             letter_labels: its label order (models/letters_labels.json).
             mode: "words" (the LSTM) or "spell" (letters). None = "spell" if only
@@ -320,6 +354,11 @@ class Engine:
             recordings_dir: where session recordings are saved (src/recordings.py).
             refiner: src.llm.SentenceRefiner that turns the words into an
                 English sentence, or None (LLM off: the raw words are shown).
+            ml_letters_model, ml_letter_labels: the Malayalam fingerspelling
+                model (train_letters.py --language malayalam) and its labels, or None.
+            ml_letters_dir: where the Record page saves Malayalam letter samples.
+            letters_language: which letters Spell mode starts with, "english" or
+                "malayalam". None = English if that model exists, else Malayalam.
         """
         self.model = model
         self.labels = list(labels)
@@ -327,11 +366,16 @@ class Engine:
         self.speaker = speaker
         self.camera_index = camera_index
         self.threshold = threshold
-        self.letters_model = letters_model
-        self.speller = Speller(letter_labels)
+        # The fingerspelling models per language; Spell mode uses one at a time.
+        self.letter_models = {"english": (letters_model, list(letter_labels)),
+                              "malayalam": (ml_letters_model, list(ml_letter_labels))}
+        if letters_language is None:
+            letters_language = "malayalam" if (letters_model is None
+                                               and ml_letters_model is not None) else "english"
+        self._use_letters(letters_language)
         self.refiner = refiner if refiner is not None else SentenceRefiner(enabled=False)
         if mode is None:
-            mode = "spell" if (model is None and letters_model is not None) else "words"
+            mode = "spell" if (model is None and self.letters_model is not None) else "words"
         if mode not in ("words", "spell"):
             raise ValueError(f"Unknown mode: {mode!r} (use 'words' or 'spell')")
         self.mode = mode
@@ -352,6 +396,7 @@ class Engine:
         self.current, self.confidence = None, 0.0
         self.window_fill = 0
         self.hands = 0
+        self.spell_debug = {"top": [], "slots": [False, False]}   # see letter_debug()
         # Session recording (Start Camera -> Stop Camera on the Translator page):
         # the browser records the video, this dict collects the translations.
         self.recordings_dir = Path(recordings_dir)
@@ -367,7 +412,12 @@ class Engine:
         self.rec = None                          # the recording in progress, or None
         self.record_message = ""                 # last result shown on the Record page
         self.saved_this_session = []             # paths saved here, newest last (for Undo)
-        self.sample_counts = count_samples(self.data_dir, translator.mapping)
+        self.letters_dir = Path(letters_dir)
+        self.letter_labels = list(letter_labels)
+        self.ml_letters_dir = Path(ml_letters_dir)
+        self.ml_letter_labels = list(ml_letter_labels)
+        self.ml_symbols = make_writer("malayalam")   # shows "ക" for "Ka" on the Record page
+        self._count_samples()
 
         self._thread = None
         self._stop = threading.Event()
@@ -382,6 +432,24 @@ class Engine:
             return self.letters_model is None
         return self.model is None
 
+    def _use_letters(self, language):
+        """
+        Make Spell mode use the letters model of `language` with a fresh,
+        empty speller (lock held, or during __init__).
+
+        Raises:
+            ValueError for an unknown language.
+        """
+        if language not in self.letter_models:
+            raise ValueError(f"Unknown letters language: {language!r} (use 'english' or 'malayalam')")
+        self.letters_language = language
+        self.letters_model, labels = self.letter_models[language]
+        self.speller = Speller(labels, writer=make_writer(language))
+
+    def spelling_malayalam(self):
+        """True in Spell mode with the Malayalam letters."""
+        return self.mode == "spell" and self.letters_language == "malayalam"
+
     def raw_lines(self):
         """
         The recognised words as they are, before the LLM (lock held):
@@ -392,6 +460,14 @@ class Engine:
         word still being spelled is not finished yet).
         """
         n = config.MAX_SENTENCE_WORDS                  # the subtitle shows only the newest words
+        if self.spelling_malayalam():
+            # Malayalam letters: the Malayalam line is the spelled script, the
+            # English line the same words in Latin letters. The LLM is English
+            # only, so it gets no words (finished = []).
+            sp = self.speller
+            roman = sp.roman_words() + ([sp.roman_current()] if sp.current_tokens else [])
+            script = sp.words + ([sp.current] if sp.current_tokens else [])
+            return " ".join(roman[-n:]), " ".join(script[-n:]), []
         if self.mode == "spell":
             current = [self.speller.current] if self.speller.current else []
             words = self.speller.words + current
@@ -409,6 +485,8 @@ class Engine:
         raw words. Malayalam stays word by word from signs.json (for now).
         """
         english, malayalam, finished = self.raw_lines()
+        if self.spelling_malayalam():
+            return english, malayalam
         self.refiner.request(finished)                 # cheap; the LLM runs in its own thread
         sentence = self.refiner.result(finished)
         if sentence is None:
@@ -442,8 +520,12 @@ class Engine:
                 "demo": self.demo,
                 "mode": self.mode,
                 "can_spell": self.letters_model is not None,
+                "letters_language": self.letters_language,
+                "letter_languages": [lang for lang, (m, _) in self.letter_models.items()
+                                     if m is not None],
                 "can_words": self.model is not None,
                 "spell": spell,
+                "spell_debug": self.spell_debug,
                 "camera_on": camera_on,
                 "translating": self.translating,
                 "status": status,
@@ -470,6 +552,17 @@ class Engine:
                 "samples": [{"label": label, "en": entry["en"], "ml": entry["ml"],
                              **self.sample_counts[label]}
                             for label, entry in self.translator.mapping.items()],
+                # letters for train_letters.py (only when the letters model exists)
+                "letter_samples": [{"label": config.LETTER_SIGN_PREFIX + letter,
+                                    "en": f"Letter {letter}", "ml": "",
+                                    **self.letter_counts[letter]}
+                                   for letter in self.letter_labels],
+                # Malayalam letters for train_letters.py --language malayalam
+                "ml_letter_samples": [{"label": config.MALAYALAM_LETTER_SIGN_PREFIX + letter,
+                                       "en": f"Malayalam letter {letter}",
+                                       "ml": self.ml_symbols.symbol(letter),
+                                       **self.ml_letter_counts[letter]}
+                                      for letter in self.ml_letter_labels],
             }
 
     def _recording_view(self):
@@ -481,7 +574,7 @@ class Engine:
         if rec["phase"] == "countdown":
             left = config.COUNTDOWN_FIRST if rec["until"] is None else max(
                 0.0, rec["until"] - time.perf_counter())
-        english, malayalam = self.translator.translate(rec["sign"])
+        _, english, malayalam = self._record_target(rec["sign"])
         return {"sign": rec["sign"], "en": english, "ml": malayalam,
                 "target": rec["target"], "done": rec["done"], "phase": rec["phase"],
                 "seconds_left": round(left, 1), "frames": len(rec["frames"]),
@@ -530,13 +623,19 @@ class Engine:
         Spell mode: put one finished word in the history (lock held).
 
         Args:
-            word: the spelled word, e.g. "HELLO".
+            word: the spelled word, e.g. "HELLO" (Malayalam letters: the
+                Malayalam script, e.g. "കാല"; it must be the word the speller
+                finished last, its Latin spelling becomes the English text).
             confidence: the word's confidence = its least sure letter (float).
         """
         self.last_label = word
+        if self.spelling_malayalam():
+            english, malayalam = self.speller.roman_words()[-1], word
+        else:
+            english, malayalam = word, malayalam_for(word, self.translator.mapping)
         self._remember({
             "time": datetime.now().isoformat(timespec="seconds"),
-            "label": word, "en": word, "ml": malayalam_for(word, self.translator.mapping),
+            "label": word, "en": english, "ml": malayalam,
             "confidence": round(float(confidence), 3), "demo": False,
         })
 
@@ -556,6 +655,30 @@ class Engine:
             self.window_fill = 0
             self.current, self.confidence = None, 0.0
 
+    def set_letters_language(self, language):
+        """
+        Spell mode: switch between English letters (A-Z, 1-9) and Malayalam
+        letters. A word still being spelled is finished first (it goes to the
+        history); the new letters start with empty text.
+
+        Raises:
+            ValueError for an unknown language or one without a trained model.
+        """
+        if language not in self.letter_models:
+            raise ValueError(f"Unknown letters language: {language!r} (use 'english' or 'malayalam')")
+        if self.letter_models[language][0] is None:
+            option = " --language malayalam" if language == "malayalam" else ""
+            raise ValueError(f"No {language} letters model. Train it with "
+                             f"src/train_letters.py{option} and restart the server.")
+        with self.lock:
+            if language == self.letters_language:
+                return
+            word = self.speller.finish_word()
+            if word and self.mode == "spell":
+                self.add_word(word, self.speller.last_word_confidence)
+            self._use_letters(language)
+            self.demo = self._is_demo()
+
     def spell_space(self):
         """Spell mode: finish the word now (like waiting with hands down)."""
         with self.lock:
@@ -567,6 +690,11 @@ class Engine:
         """Spell mode: delete the last letter."""
         with self.lock:
             self.speller.backspace()
+
+    def spell_repeat(self):
+        """Spell mode: add the last letter again ("Repeat letter" button)."""
+        with self.lock:
+            self.speller.repeat_letter()
 
     def spell_frame(self, features, hands, now):
         """
@@ -580,6 +708,7 @@ class Engine:
         probs = None
         if hands and self.letters_model is not None:
             probs = self.letters_model.predict_on_batch(features[np.newaxis])[0]  # ~1 ms
+        self.spell_debug = letter_debug(features, probs, self.speller.labels)
         word = self.speller.update(probs, now)
         self.current, self.confidence = self.speller.letter, self.speller.confidence
         if word:
@@ -708,6 +837,40 @@ class Engine:
         self.clear_history()
 
     # ---------------------------------------------------------------- Record page
+    def _count_samples(self):
+        """Recount the saved samples of every sign and every letter."""
+        self.sample_counts = count_samples(self.data_dir, self.translator.mapping)
+        self.letter_counts = count_samples(self.letters_dir, self.letter_labels)
+        self.ml_letter_counts = count_samples(self.ml_letters_dir, self.ml_letter_labels)
+
+    def _record_target(self, sign):
+        """
+        Where a Record-page sign is saved and how it is shown.
+
+        Args:
+            sign: a signs.json label ("hello"), a letter ("letter:C") or a
+                Malayalam letter ("letter_ml:Ka").
+        Returns:
+            (folder Path, English name, Malayalam name), or None if unknown.
+        """
+        ml_prefix = config.MALAYALAM_LETTER_SIGN_PREFIX
+        if isinstance(sign, str) and sign.startswith(ml_prefix):
+            letter = sign[len(ml_prefix):]
+            if letter in self.ml_letter_labels:
+                return (self.ml_letters_dir / letter, f"Malayalam letter {letter}",
+                        self.ml_symbols.symbol(letter))
+            return None
+        prefix = config.LETTER_SIGN_PREFIX
+        if isinstance(sign, str) and sign.startswith(prefix):
+            letter = sign[len(prefix):]
+            if letter in self.letter_labels:
+                return self.letters_dir / letter, f"Letter {letter}", ""
+            return None
+        if sign in self.translator.mapping:
+            english, malayalam = self.translator.translate(sign)
+            return self.data_dir / sign, english, malayalam
+        return None
+
     def start_recording(self, sign, count):
         """
         Begin recording `count` samples of one sign. The live loop then runs
@@ -715,12 +878,14 @@ class Engine:
         (see record_frame). The camera is started by the caller.
 
         Args:
-            sign: label from signs.json (including the idle "nothing" class).
+            sign: label from signs.json (including the idle "nothing" class),
+                or a letter of the letters model as "letter:C" (saved for
+                train_letters.py; hold the letter still while it records).
             count: how many samples to record (1-200).
         Raises:
             ValueError for an unknown sign or a bad count.
         """
-        if sign not in self.translator.mapping:
+        if self._record_target(sign) is None:
             raise ValueError(f"Unknown sign: {sign!r}")
         try:
             count = int(count)
@@ -754,8 +919,8 @@ class Engine:
                 path = self.saved_this_session.pop()
                 if path.exists():
                     path.unlink()
-                    self.sample_counts = count_samples(self.data_dir, self.translator.mapping)
-                    if self.rec is not None and self.rec["sign"] == path.parent.name:
+                    self._count_samples()
+                    if self.rec is not None and self._record_target(self.rec["sign"])[0] == path.parent:
                         self.rec["done"] = max(0, self.rec["done"] - 1)
                     self.record_message = f"Deleted {path.parent.name}/{path.name}."
                     return True
@@ -798,12 +963,12 @@ class Engine:
             self.record_message = (f"Not saved: hands were visible in only {coverage:.0%} "
                                    "of the frames. Keep both hands in view and try again.")
         else:
-            sign_dir = self.data_dir / sign
+            sign_dir = self._record_target(sign)[0]
             sign_dir.mkdir(parents=True, exist_ok=True)
             path = sign_dir / f"{next_sample_index(sign_dir)}.npy"
             np.save(path, sequence)
             self.saved_this_session.append(path)
-            self.sample_counts = count_samples(self.data_dir, self.translator.mapping)
+            self._count_samples()
             rec["done"] += 1
             self.record_message = f"Saved {sign} sample {rec['done']}/{rec['target']} ({path.name})."
 
@@ -1046,8 +1211,10 @@ def make_handler(engine, web_dir=config.WEB_DIR):
         "record/stop": lambda body: engine.stop_recording(),
         "record/undo": lambda body: engine.undo_last_sample(),
         "mode": lambda body: engine.set_mode(body.get("mode")),
+        "letters": lambda body: engine.set_letters_language(body.get("language")),
         "spell/space": lambda body: engine.spell_space(),
         "spell/backspace": lambda body: engine.spell_backspace(),
+        "spell/repeat": lambda body: engine.spell_repeat(),
         "session/start": lambda body: engine.start_session(body.get("name")),
         "recordings/delete": lambda body: engine.delete_recording(body.get("id")),
     }
@@ -1297,6 +1464,10 @@ def parse_args(argv=None):
     p.add_argument("--models-dir", type=Path, default=config.MODELS_DIR)
     p.add_argument("--data-dir", type=Path, default=config.DATA_DIR,
                    help="where the Record page saves samples")
+    p.add_argument("--letters-dir", type=Path, default=config.OWN_LETTERS_DIR,
+                   help="where the Record page saves letter samples")
+    p.add_argument("--ml-letters-dir", type=Path, default=config.MALAYALAM_OWN_LETTERS_DIR,
+                   help="where the Record page saves Malayalam letter samples")
     p.add_argument("--recordings-dir", type=Path, default=config.RECORDINGS_DIR,
                    help="where session recordings are saved")
     p.add_argument("--no-browser", action="store_true", help="don't open the browser")
@@ -1323,12 +1494,19 @@ def main(argv=None):
     letters_model, letter_labels = load_letters_model(args.models_dir)
     if letters_model is not None:
         print(f"Letters model loaded ({len(letter_labels)} letters/digits): Spell mode available.")
+    ml_letters_model, ml_letter_labels = load_letters_model(args.models_dir, "malayalam")
+    if ml_letters_model is not None:
+        print(f"Malayalam letters model loaded ({len(ml_letter_labels)} letters): "
+              "Spell mode can use Malayalam letters.")
     refiner = SentenceRefiner(enabled=config.LLM_ENABLED and not args.no_llm)
     print(f"LLM ({config.LLM_MODEL}): {refiner.start()}")
     engine = Engine(model, labels, translator, Speaker(), camera_index=args.camera,
                     threshold=args.threshold, stable=args.stable, data_dir=args.data_dir,
                     letters_model=letters_model, letter_labels=letter_labels,
-                    recordings_dir=args.recordings_dir, refiner=refiner)
+                    letters_dir=args.letters_dir,
+                    recordings_dir=args.recordings_dir, refiner=refiner,
+                    ml_letters_model=ml_letters_model, ml_letter_labels=ml_letter_labels,
+                    ml_letters_dir=args.ml_letters_dir)
     server = make_server(engine, port=args.port)
     url = f"http://localhost:{server.server_address[1]}"
     print(f"SignBridge is running at {url}  (Ctrl+C to stop)")

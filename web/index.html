@@ -147,8 +147,13 @@
         </div>
 
         <div class="seg mode-seg" data-mode-switch>
-          <button data-mode="spell"><i data-icon="type"></i>Spell letters (A–Z, 1–9)</button>
+          <button data-mode="spell"><i data-icon="type"></i>Spell letters</button>
           <button data-mode="words"><i data-icon="hand"></i>Sign words</button>
+        </div>
+        <!-- Spell mode: which letters (shown only when both letter models are trained) -->
+        <div class="seg mode-seg letters-seg" data-letters-switch hidden>
+          <button data-letters="english">English letters (A–Z, 1–9)</button>
+          <button data-letters="malayalam"><span lang="ml">മലയാളം</span>&nbsp;letters</button>
         </div>
 
         <div class="status-row">
@@ -162,13 +167,17 @@
           <button class="btn btn-danger" id="toggle-translate"><i data-icon="square"></i><span>Stop Translation</span></button>
           <button class="btn btn-outline" data-action="clear"><i data-icon="eraser"></i>Clear</button>
         </div>
-        <div class="control-row control-row-2" data-spell-only>
+        <div class="control-row control-row-3" data-spell-only>
           <button class="btn btn-outline" data-action="spell/space"><i data-icon="space"></i>Space (end word)</button>
           <button class="btn btn-outline" data-action="spell/backspace"><i data-icon="backspace"></i>Backspace</button>
+          <button class="btn btn-outline" data-action="spell/repeat"><i data-icon="repeat"></i>Repeat letter</button>
         </div>
         <p class="hint" data-spell-only><i data-icon="type"></i>Hold a letter still for about a second to add it.
-          Lower your hands for 1 s to end the word; lower them briefly to repeat a letter.
+          With Malayalam letters, a vowel after a consonant joins it (ക + ആ = കാ) and the Space sign ends the word.
+          Lower your hands for 1 s to end the word. To repeat a letter, relax your hand
+          for a moment (or press Repeat letter), then sign it again.
           Keyboard: Space and Backspace work too.</p>
+        <p class="hint spell-debug" data-spell-only id="spell-debug"></p>
         <p class="hint"><i data-icon="languages"></i>Switching language never restarts the camera.
           <span class="fps-text" data-fps></span></p>
         <p class="error-text" id="camera-error" hidden></p>
@@ -262,7 +271,7 @@
     <section class="card rec-controls">
       <div class="card-head">
         <span class="head-icon"><i data-icon="record"></i></span>
-        <div class="head-text"><h2>Recording</h2><small>Saved to <code>data/&lt;sign&gt;/</code> for <code>train.py</code></small></div>
+        <div class="head-text"><h2>Recording</h2><small>Words: <code>data/&lt;sign&gt;/</code> for <code>train.py</code>. Letters: <code>data_letters_own/&lt;letter&gt;/</code> for <code>train_letters.py</code> (hold the letter still)</small></div>
       </div>
       <label class="field">Sign
         <select id="rec-sign"></select>

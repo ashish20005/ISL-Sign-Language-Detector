@@ -5,7 +5,9 @@ import pytest
 
 import config
 from src.train_letters import (augment_vector, augment_vectors, build_letters_model,
-                               list_images, mirror_vector)
+                               drop_empty_labels,
+                               list_images, load_own_letters, mirror_vector,
+                               parse_args, write_metrics)
 
 
 def _vector(left=True, right=True, seed=0):
@@ -75,3 +77,87 @@ def test_letters_model_shape_and_probabilities():
     out = model.predict(np.zeros((3, config.NUM_FEATURES)), verbose=0)
     assert out.shape == (3, 35)
     assert np.allclose(out.sum(axis=1), 1.0, atol=1e-5)
+
+
+def test_load_own_letters_splits_whole_recordings(tmp_path):
+    seq = np.ones((config.SEQ_LEN, config.NUM_FEATURES), dtype=np.float32)
+    seq[0] = 0                                     # one frame without a hand: dropped
+    (tmp_path / "C").mkdir()
+    for n in range(10):
+        np.save(tmp_path / "C" / f"{n}.npy", seq * (n + 1))
+    (tmp_path / "Q").mkdir()
+    np.save(tmp_path / "Q" / "0.npy", seq)         # fewer than 5 files: all train
+    (tmp_path / "junk").mkdir()                    # not a label: ignored
+    np.save(tmp_path / "junk" / "0.npy", seq)
+
+    own = load_own_letters(tmp_path, ["A", "C", "Q"])
+    per = config.SEQ_LEN - 1
+    X, y, names = own["train"]
+    assert X.shape == (7 * per, 2 * config.HAND_FEATURES)
+    assert sorted(set(y.tolist())) == [1, 2]
+    assert len(own["val"][1]) == 2 * per and len(own["test"][1]) == 2 * per
+    test_files = {n.split("#")[0] for n in own["test"][2]}
+    assert test_files == {"own/C/4.npy", "own/C/9.npy"}
+    train_files = {n.split("#")[0] for n in names}
+    assert not test_files & train_files            # a recording is never in both
+
+
+def test_load_own_letters_without_folder(tmp_path):
+    own = load_own_letters(tmp_path / "missing", ["A"])
+    assert all(len(own[p][1]) == 0 for p in ("train", "val", "test"))
+
+
+def test_parse_args_english_defaults():
+    args = parse_args([])
+    assert args.language == "english"
+    assert args.images_dir == config.LETTERS_IMAGES_DIR
+    assert args.cache_dir == config.LETTERS_CACHE_DIR
+    assert args.own_dir == config.OWN_LETTERS_DIR
+    assert args.model_name == "isl_letters.keras"
+    assert args.labels_name == "letters_labels.json"
+    assert args.report_prefix == "letters_"
+
+
+def test_parse_args_malayalam_uses_separate_files():
+    args = parse_args(["--language", "malayalam"])
+    assert args.images_dir == config.MALAYALAM_LETTERS_DIR
+    assert args.cache_dir == config.MALAYALAM_LETTERS_CACHE_DIR
+    assert args.own_dir == config.MALAYALAM_OWN_LETTERS_DIR
+    assert args.model_name == "isl_letters_ml.keras"
+    assert args.labels_name == "letters_ml_labels.json"
+    assert args.report_prefix == "letters_ml_"
+    english = parse_args([])
+    # nothing may be shared, or one language would overwrite the other
+    for name in ("cache_dir", "own_dir", "model_name", "labels_name", "report_prefix"):
+        assert getattr(args, name) != getattr(english, name)
+
+
+def test_parse_args_explicit_dir_beats_language_default(tmp_path):
+    args = parse_args(["--language", "malayalam", "--images-dir", str(tmp_path)])
+    assert args.images_dir == tmp_path
+    assert args.cache_dir == config.MALAYALAM_LETTERS_CACHE_DIR
+
+
+def test_write_metrics_malayalam_title(tmp_path):
+    y = np.array([0, 1, 1])
+    path = tmp_path / "m.md"
+    accuracy = write_metrics(path, ["Ka", "Kha"], y, y, 0, 3, language="malayalam")
+    assert accuracy == 1.0
+    assert path.read_text(encoding="utf-8").startswith(
+        "# Fingerspelling model, Malayalam letters - test results")
+
+
+def test_drop_empty_labels_renumbers():
+    X = np.zeros((3, 126), dtype=np.float32)
+    y = np.array([0, 2, 2])
+    X2, y2, labels, names, dropped = drop_empty_labels(X, y, ["A", "Nothing", "Ka"], ["a", "b", "c"])
+    assert dropped == ["Nothing"]
+    assert labels == ["A", "Ka"]
+    assert y2.tolist() == [0, 1, 1]
+    assert X2 is X and names == ["a", "b", "c"]
+
+
+def test_drop_empty_labels_nothing_to_drop():
+    y = np.array([0, 1])
+    _, y2, labels, _, dropped = drop_empty_labels(np.zeros((2, 126)), y, ["A", "B"], ["a", "b"])
+    assert dropped == [] and labels == ["A", "B"] and y2 is y

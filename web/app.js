@@ -43,6 +43,7 @@ const ICONS = {
   video: '<path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.9a.5.5 0 0 0-.78-.42L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
   type: '<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>',
   space: '<path d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   backspace: '<path d="M10 5a2 2 0 0 0-1.34.52l-5.6 5.6a1.25 1.25 0 0 0 0 1.76l5.6 5.6A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
 };
@@ -681,11 +682,18 @@ function renderSpell(s) {
   const spelling = s.mode === "spell";
   $$("[data-spell-only]").forEach((n) => { n.hidden = !spelling; });
   $$("[data-mode-switch] button").forEach((b) => b.classList.toggle("active", b.dataset.mode === s.mode));
+  // English / Malayalam letters: only offered when both letter models are trained
+  const langs = s.letter_languages || [];
+  $$("[data-letters-switch]").forEach((n) => { n.hidden = !spelling || langs.length < 2; });
+  $$("[data-letters-switch] button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.letters === s.letters_language));
+  const malayalam = spelling && s.letters_language === "malayalam";
   // "Simulate a sign" adds sample WORDS-mode signs, so it has no place in Spell mode
   $$('[data-action="simulate"]').forEach((b) => { b.hidden = !s.demo || spelling; });
   $("#demo-text").textContent = spelling
     ? "No letters model is loaded, so spelling is off. Train it with src/train_letters.py and restart the server."
     : "No sign recognition model is connected. Sentences below are sample data, not real recognition of your gestures.";
+  renderSpellDebug(s.spell_debug);
   const show = spelling && s.camera_on;
   stage.classList.toggle("spelling", show);
   $("#spell-bar").hidden = !show;
@@ -695,11 +703,28 @@ function renderSpell(s) {
   const done = sp.words.join(" ");
   $("#spell-done").textContent = done + (done && sp.current ? " " : "");
   $("#spell-cur").textContent = sp.current;
+  $("#spell-bar").lang = malayalam ? "ml" : "en";
   const chip = $("#spell-letter");
   chip.hidden = !(sp.holding && sp.letter);
   chip.classList.toggle("added", sp.progress >= 1);
-  $("#spell-letter-text").textContent = sp.letter || "";
+  // Malayalam: the letter as written plus its name, e.g. "ക Ka"
+  $("#spell-letter-text").textContent =
+    malayalam && sp.symbol ? `${sp.symbol} ${sp.letter}` : (sp.letter || "");
   $("#spell-progress-fill").style.width = `${Math.round(sp.progress * 100)}%`;
+}
+
+/**
+ * Debug line under the spell buttons: the 3 most likely letters and which
+ * hand slots are filled, to see why a letter (e.g. C, P, Q) is not recognised.
+ */
+function renderSpellDebug(d) {
+  if (!d) return;
+  const top = d.top.length
+    ? d.top.map((t) => `${t.letter} ${Math.round(t.p * 100)}%`).join(" · ")
+    : "no hand";
+  const slot = (on) => (on ? "yes" : "no");
+  $("#spell-debug").textContent =
+    `Model sees: ${top}  |  hand slot 1 (Left): ${slot(d.slots[0])}, slot 2 (Right): ${slot(d.slots[1])}`;
 }
 
 // ------------------------------------------------------------------ Record page
@@ -718,12 +743,25 @@ function renderRecord() {
 
   // sign drop-down (keeps the current choice)
   const select = $("#rec-sign");
-  const key = JSON.stringify(s.samples);
+  const letters = s.letter_samples || [];
+  const key = JSON.stringify([s.samples, letters, s.ml_letter_samples]);
   if (key !== recSignsKey) {
     recSignsKey = key;
     const chosen = select.value;
-    select.replaceChildren(...s.samples.map((x) =>
-      el("option", { value: x.label }, `${signName(x)} — ${x.own} recorded`)));
+    const option = (x) => el("option", { value: x.label }, `${signName(x)} — ${x.own} recorded`);
+    const groups = [el("optgroup", { label: "Words (for train.py)" }, ...s.samples.map(option))];
+    // Letters of the fingerspelling model: your own hands, for train_letters.py
+    if (letters.length) {
+      groups.push(el("optgroup", { label: "Letters (for train_letters.py)" }, ...letters.map(option)));
+    }
+    // Malayalam letters: for train_letters.py --language malayalam
+    const mlLetters = s.ml_letter_samples || [];
+    if (mlLetters.length) {
+      const mlOption = (x) => el("option", { value: x.label }, `${x.en} ${x.ml} — ${x.own} recorded`);
+      groups.push(el("optgroup", { label: "Malayalam letters (for train_letters.py --language malayalam)" },
+                     ...mlLetters.map(mlOption)));
+    }
+    select.replaceChildren(...groups);
     if (chosen) select.value = chosen;
     renderRecordTable();
   }
@@ -928,6 +966,9 @@ function setup() {
   // Spell / Words mode switch
   $$("[data-mode-switch] button").forEach((b) => b.addEventListener("click", () =>
     action("mode", { mode: b.dataset.mode })));
+  // English / Malayalam letters in Spell mode
+  $$("[data-letters-switch] button").forEach((b) => b.addEventListener("click", () =>
+    action("letters", { language: b.dataset.letters })));
 
   // Home page: "Press any key to continue"
   document.addEventListener("keydown", (e) => {

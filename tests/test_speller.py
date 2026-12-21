@@ -180,3 +180,105 @@ def test_view_shows_only_the_latest_words():
     s.current = ""
     assert s.view(max_words=3)["words"] == ["ONE", "TWO", "THREE"]
     assert s.view()["words"] == ["ONE", "TWO", "THREE"]
+
+
+def relax(speller, start, seconds, step=0.1):
+    """Hand in view but relaxed (no confident letter) for `seconds`; returns the end time."""
+    t = start
+    while t <= start + seconds + 1e-9:
+        speller.update(probs("A", p=0.5), t)
+        t += step
+    return t
+
+
+def test_repeat_letter_by_relaxing_the_hand():
+    s = make()
+    t = hold(s, "L", 0.0, 1.0)
+    t = relax(s, t, 0.5)                       # hand stays in view, just relaxed
+    hold(s, "L", t, 1.0)
+    assert s.current == "LL"
+
+
+def test_short_confidence_dip_does_not_double_a_letter():
+    s = make()
+    t = hold(s, "L", 0.0, 1.0)
+    t = relax(s, t, 0.2)                       # shorter than RELAX_SECONDS
+    hold(s, "L", t, 2.0)
+    assert s.current == "L"
+
+
+def test_repeat_letter_button():
+    s = make()
+    s.repeat_letter()                          # nothing spelled yet: no-op
+    assert s.current == ""
+    t = hold(s, "B", 0.0, 1.0)
+    hold(s, "A", t, 1.0)
+    s.repeat_letter()
+    assert s.current == "BAA" and len(s.current_conf) == 3
+
+
+# ---------------------------------------------------------------- Malayalam letters
+
+ML = {"Ka": "ക", "La": "ല", "Aa": "ആ", "I": "ഇ", "A": "അ", "Am": "അം", "E_": None,
+      "Space": " "}
+
+
+def ml_speller():
+    from src.speller import MalayalamWriter
+    labels = ["Ka", "La", "Aa", "I", "Space"]
+    return Speller(labels, writer=MalayalamWriter(ML)), labels
+
+
+def ml_hold(speller, labels, label, start, seconds=1.0):
+    """Like hold(), for the Malayalam labels."""
+    t = start
+    out = np.full(len(labels), 0.01 / (len(labels) - 1))
+    out[labels.index(label)] = 0.99
+    while t <= start + seconds + 1e-9:
+        speller.update(out, t)
+        t += 0.1
+    return t
+
+
+def test_malayalam_writer_joins_vowel_signs():
+    from src.speller import MalayalamWriter
+    w = MalayalamWriter(ML)
+    assert w.script(["Ka", "Aa", "La"]) == "കാല"
+    assert w.script(["Ka", "I"]) == "കി"
+    assert w.script(["Aa", "Ka"]) == "ആക"           # a vowel at the start stays a letter
+    assert w.script(["Ka", "Am"]) == "കം"           # anusvara after a consonant
+    assert w.script(["A", "Aa"]) == "അആ"            # vowel after a vowel: no sign
+    assert w.script(["E_"]) == "[E_]"               # unknown letter shows its name
+    assert w.roman(["Ka", "Aa", "E_"]) == "kaaae"
+
+
+def test_malayalam_speller_words_and_backspace():
+    s, labels = ml_speller()
+    t = ml_hold(s, labels, "Ka", 0.0)
+    t, _ = no_hand(s, t, 0.5)                       # release, but not long enough to end the word
+    t = ml_hold(s, labels, "Aa", t)
+    assert s.current == "കാ" and s.roman_current() == "kaaa"
+    s.backspace()                                    # removes the whole letter "Aa"
+    assert s.current == "ക" and s.current_tokens == ["Ka"]
+    s.repeat_letter()
+    assert s.current_tokens == ["Ka", "Ka"]
+
+
+def test_malayalam_space_sign_ends_the_word():
+    s, labels = ml_speller()
+    t = ml_hold(s, labels, "La", 0.0)
+    t, _ = no_hand(s, t, 0.5)
+    t = ml_hold(s, labels, "Space", t)
+    assert s.words == ["ല"] and s.current == "" and s.roman_words() == ["la"]
+    assert s.view()["language"] == "malayalam"
+
+
+def test_malayalam_letters_json_covers_the_model():
+    import json
+    import config
+    from src.speller import load_malayalam_letters
+    letters = load_malayalam_letters()
+    labels_path = config.MALAYALAM_LETTERS_LABELS_PATH
+    if labels_path.exists():                         # the trained model's labels
+        labels = json.loads(labels_path.read_text(encoding="utf-8"))
+        assert set(labels) <= set(letters)

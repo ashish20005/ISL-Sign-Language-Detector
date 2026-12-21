@@ -391,7 +391,7 @@ def speller_engine(tmp_path):
     labels = ["A", "T", "W", "E", "R"]
     return Engine(None, config.SIGNS, Translator(), FakeSpeaker(), data_dir=tmp_path,
                   letters_model=FakeLettersModel(labels, "A"), letter_labels=labels,
-                  recordings_dir=tmp_path / "recordings")
+                  letters_dir=tmp_path / "letters", recordings_dir=tmp_path / "recordings")
 
 
 def spell(engine, word, start=0.0):
@@ -432,6 +432,47 @@ def test_space_backspace_and_clear(speller_engine):
     assert s["english"] == "TE" and s["history"][-1]["en"] == "TE"
     speller_engine.clear()
     assert speller_engine.snapshot()["english"] == ""
+
+
+def test_repeat_letter_action(speller_engine):
+    speller_engine.speller.current = "HEL"
+    speller_engine.spell_repeat()
+    assert speller_engine.snapshot()["english"] == "HELL"
+
+
+def test_record_page_records_a_letter_for_train_letters(speller_engine, tmp_path):
+    letters = [s["label"] for s in speller_engine.snapshot()["letter_samples"]]
+    assert letters == ["letter:A", "letter:T", "letter:W", "letter:E", "letter:R"]
+    speller_engine.start_recording("letter:W", 2)
+    assert speller_engine.snapshot()["recording"]["en"] == "Letter W"
+    record_sample(speller_engine, HAND, 0.0)
+    saved = np.load(tmp_path / "letters" / "W" / "0.npy")
+    assert saved.shape == (config.SEQ_LEN, config.NUM_FEATURES)
+    assert not (tmp_path / "W").exists()                   # not mixed with word signs
+    w = next(s for s in speller_engine.snapshot()["letter_samples"] if s["label"] == "letter:W")
+    assert w["own"] == 1
+    assert speller_engine.undo_last_sample()
+    assert speller_engine.snapshot()["recording"]["done"] == 0
+    assert list((tmp_path / "letters" / "W").iterdir()) == []
+
+
+def test_record_page_rejects_unknown_letters(speller_engine, engine):
+    with pytest.raises(ValueError):
+        speller_engine.start_recording("letter:Q", 5)      # not a label of this model
+    with pytest.raises(ValueError):
+        engine.start_recording("letter:A", 5)              # no letters model at all
+
+
+def test_letter_debug_lists_top_letters_and_slots():
+    import numpy as np
+    import config
+    from src.web_server import letter_debug
+    features = np.zeros(config.NUM_FEATURES, dtype=np.float32)
+    features[config.HAND_FEATURES + 5] = 0.3                 # a hand in slot 2 only
+    d = letter_debug(features, np.array([0.1, 0.7, 0.2]), ["A", "B", "C"])
+    assert [t["letter"] for t in d["top"]] == ["B", "C", "A"]
+    assert d["slots"] == [False, True]
+    assert letter_debug(features, None, ["A"])["top"] == []
 
 
 def test_spell_status_texts(speller_engine):
@@ -638,3 +679,118 @@ def test_http_named_session_is_saved_with_its_name(server):
     assert code == 200 and data["recording"]["name"] == "Doctor visit"
     assert json.loads(request(url + "/api/recordings")[1])[0]["name"] == "Doctor visit"
     assert start_named(url, "")[0] == 400                   # a name is required
+
+
+# ---------------------------------------------------------------- Malayalam letters
+
+ML_LABELS = ["Ka", "La", "Aa", "Space"]
+
+
+@pytest.fixture
+def ml_engine(tmp_path):
+    """Both letter models: English (A, T) and Malayalam (ML_LABELS)."""
+    return Engine(None, config.SIGNS, Translator(), FakeSpeaker(), data_dir=tmp_path,
+                  letters_model=FakeLettersModel(["A", "T"], "A"), letter_labels=["A", "T"],
+                  letters_dir=tmp_path / "letters", recordings_dir=tmp_path / "recordings",
+                  ml_letters_model=FakeLettersModel(ML_LABELS, "Ka"),
+                  ml_letter_labels=ML_LABELS, ml_letters_dir=tmp_path / "letters_ml")
+
+
+def spell_labels(engine, labels, start=0.0):
+    """Like spell(), with a list of letter labels."""
+    hand = np.ones(config.NUM_FEATURES, dtype=np.float32)
+    t = start
+    with engine.lock:
+        for label in labels:
+            engine.letters_model.letter = label
+            for _ in range(12):
+                engine.spell_frame(hand, 1, t)
+                t += 0.1
+            engine.spell_frame(hand * 0, 0, t)
+            t += 0.1
+        for _ in range(12):
+            engine.spell_frame(hand * 0, 0, t)
+            t += 0.1
+    return t
+
+
+def test_malayalam_letters_spell_script(ml_engine):
+    s = ml_engine.snapshot()
+    assert s["letters_language"] == "english"
+    assert s["letter_languages"] == ["english", "malayalam"]
+    ml_engine.set_letters_language("malayalam")
+    ml_engine.set_translating(True)
+    spell_labels(ml_engine, ["Ka", "Aa", "La"])
+    s = ml_engine.snapshot()
+    assert s["malayalam"] == "കാല" and s["english"] == "kaaala"
+    assert s["history"][-1]["ml"] == "കാല" and s["history"][-1]["en"] == "kaaala"
+    assert s["spell"]["language"] == "malayalam"
+
+
+def test_switching_letters_finishes_the_word(ml_engine):
+    ml_engine.set_translating(True)
+    with ml_engine.lock:
+        ml_engine.speller.current = "AT"
+    ml_engine.set_letters_language("malayalam")
+    s = ml_engine.snapshot()
+    assert s["history"][-1]["en"] == "AT"            # the English word was kept
+    assert s["spell"]["current"] == "" and s["spell"]["words"] == []
+    ml_engine.set_letters_language("english")
+    assert ml_engine.snapshot()["letters_language"] == "english"
+
+
+def test_switching_to_missing_letters_model_is_refused(speller_engine):
+    with pytest.raises(ValueError, match="language malayalam"):
+        speller_engine.set_letters_language("malayalam")
+    with pytest.raises(ValueError):
+        speller_engine.set_letters_language("tamil")
+    assert speller_engine.snapshot()["letter_languages"] == ["english"]
+
+
+def test_only_malayalam_model_starts_with_malayalam(tmp_path):
+    engine = Engine(None, config.SIGNS, Translator(), FakeSpeaker(), data_dir=tmp_path,
+                    recordings_dir=tmp_path / "recordings",
+                    ml_letters_model=FakeLettersModel(ML_LABELS, "Ka"), ml_letter_labels=ML_LABELS)
+    s = engine.snapshot()
+    assert s["mode"] == "spell" and s["letters_language"] == "malayalam" and not s["demo"]
+
+
+def test_malayalam_spelling_skips_the_llm(ml_engine):
+    class Refiner:
+        asked = []
+        def request(self, words): self.asked.append(list(words))
+        def result(self, words): return "SENTENCE"
+        def status(self): return {"state": "ready"}
+    ml_engine.refiner = Refiner()
+    ml_engine.set_letters_language("malayalam")
+    ml_engine.set_translating(True)
+    spell_labels(ml_engine, ["La"])
+    assert ml_engine.snapshot()["english"] == "la"   # not the LLM's sentence
+    assert Refiner.asked == []
+
+
+def test_record_page_records_a_malayalam_letter(ml_engine, tmp_path):
+    samples = ml_engine.snapshot()["ml_letter_samples"]
+    assert [x["label"] for x in samples] == ["letter_ml:" + x for x in ML_LABELS]
+    assert samples[0]["ml"] == "ക"
+    ml_engine.start_recording("letter_ml:Ka", 1)
+    assert ml_engine.snapshot()["recording"]["ml"] == "ക"
+    record_sample(ml_engine, HAND, 0.0)
+    assert (tmp_path / "letters_ml" / "Ka" / "0.npy").exists()
+    assert not (tmp_path / "letters" / "Ka").exists()
+    with pytest.raises(ValueError):
+        ml_engine.start_recording("letter_ml:Zz", 1)
+
+
+def test_http_letters_switch(ml_engine):
+    server = make_server(ml_engine, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://localhost:{server.server_address[1]}/api/letters"
+        req = urllib.request.Request(url, method="POST", data=json.dumps({"language": "malayalam"}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+        assert ml_engine.snapshot()["letters_language"] == "malayalam"
+    finally:
+        server.shutdown()
+        server.server_close()

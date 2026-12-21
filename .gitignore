@@ -10,6 +10,9 @@ data/*
 raw/*
 !raw/README.md
 data_letters/
+data_letters_own/
+data_letters_ml/
+data_letters_own_ml/
 # Session recordings from the website (personal videos) — keep only the README
 recordings/*
 !recordings/README.md

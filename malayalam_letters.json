@@ -1,0 +1,20 @@
+{
+  "_about": "Malayalam fingerspelling model label -> the Malayalam letter it writes (src/speller.py MalayalamWriter). Labels are the folder names of the dataset. null = not known yet: shown as [label]. The labels in 'unsure' are guesses: please check them.",
+  "unsure": ["E_", "Ee_", "U_", "Uu_", "In", "Ill", "Ilh", "Irr", "R"],
+  "letters": {
+    "A": "അ", "Aa": "ആ", "I": "ഇ", "Ii": "ഈ", "U": "ഉ", "Uu": "ഊ",
+    "E": "എ", "Ee": "ഏ", "Ai": "ഐ", "O": "ഒ", "Oo": "ഓ", "Au": "ഔ",
+    "Am": "അം", "Ah": "അഃ",
+    "Ka": "ക", "Kha": "ഖ", "Ga": "ഗ", "Gha": "ഘ", "Nga": "ങ",
+    "Ca": "ച", "Cha": "ഛ", "Ja": "ജ", "Nha": "ഞ",
+    "T_a": "ട", "T_ha": "ഠ", "D_a": "ഡ", "D_ha": "ഢ", "N_a": "ണ",
+    "Ta": "ത", "Tha": "ഥ", "Da": "ദ", "Dha": "ധ", "Na": "ന",
+    "Pa": "പ", "Pha": "ഫ", "Ba": "ബ", "Bha": "ഭ", "Ma": "മ",
+    "Ya": "യ", "Ra": "ര", "La": "ല", "Va": "വ",
+    "Sha": "ശ", "Shha": "ഷ", "Sa": "സ", "Ha": "ഹ",
+    "Lha": "ള", "Zha": "ഴ", "Rha": "റ",
+    "Irr": "ഋ", "In": "ൻ", "Ill": "ൽ", "Ilh": "ൾ", "R": "ർ",
+    "E_": null, "Ee_": null, "U_": null, "Uu_": null,
+    "Space": " "
+  }
+}

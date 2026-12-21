@@ -71,8 +71,37 @@ DROPOUT = 0.3
 # Each image becomes ONE 126-number vector, made by the same LandmarkExtractor.
 LETTERS_IMAGES_DIR = RAW_DIR / "isl_letters"        # default; one sub-folder per letter
 LETTERS_CACHE_DIR = ROOT_DIR / "data_letters"       # landmarks extracted from the images
+# Malayalam letter image dataset (train_letters.py --language malayalam).
+# 12,000 .jpg images, 60 folders x 200: 57 Malayalam letters (A, Aa, Ka, Kha,
+# Zha, ...) plus Nothing, Space and R. Zip layout: image_data_2/<letter>/<n>.jpg,
+# unzipped to raw/malayalam_letters/<letter>/<n>.jpg.
+MALAYALAM_LETTERS_ZIP = Path(r"C:\Users\ashis\Downloads\image_data_2.zip")
+MALAYALAM_LETTERS_DIR = RAW_DIR / "malayalam_letters"   # unzipped images (gitignored)
+# Your OWN letter recordings from the Record page: data_letters_own/<letter>/<n>.npy,
+# each (SEQ_LEN, NUM_FEATURES). The image dataset shows one person's hands only,
+# so a few recordings of your own hands make the letters work for you.
+OWN_LETTERS_DIR = ROOT_DIR / "data_letters_own"
+LETTER_SIGN_PREFIX = "letter:"            # Record page value for a letter, e.g. "letter:C"
+OWN_LETTERS_REPEAT = 3                    # own training frames count this many times
 LETTERS_MODEL_PATH = MODELS_DIR / "isl_letters.keras"
 LETTERS_LABELS_PATH = MODELS_DIR / "letters_labels.json"
+# Malayalam model files: kept apart from the English ones, because both datasets
+# have a letter called "A" and the caches/models would otherwise overwrite each other.
+MALAYALAM_LETTERS_CACHE_DIR = ROOT_DIR / "data_letters_ml"
+MALAYALAM_OWN_LETTERS_DIR = ROOT_DIR / "data_letters_own_ml"
+MALAYALAM_LETTERS_MODEL_PATH = MODELS_DIR / "isl_letters_ml.keras"
+MALAYALAM_LETTERS_LABELS_PATH = MODELS_DIR / "letters_ml_labels.json"
+MALAYALAM_LETTERS_JSON = ROOT_DIR / "malayalam_letters.json"   # label -> Malayalam letter ("Ka" -> "ക")
+MALAYALAM_LETTER_SIGN_PREFIX = "letter_ml:"   # Record page value for a Malayalam letter, e.g. "letter_ml:Ka"
+# train_letters.py --language <name>: the default folders and file names for each language
+LETTER_LANGUAGES = {
+    "english": {"images_dir": LETTERS_IMAGES_DIR, "cache_dir": LETTERS_CACHE_DIR,
+                "own_dir": OWN_LETTERS_DIR, "model_path": LETTERS_MODEL_PATH,
+                "labels_path": LETTERS_LABELS_PATH, "report_prefix": "letters_"},
+    "malayalam": {"images_dir": MALAYALAM_LETTERS_DIR, "cache_dir": MALAYALAM_LETTERS_CACHE_DIR,
+                  "own_dir": MALAYALAM_OWN_LETTERS_DIR, "model_path": MALAYALAM_LETTERS_MODEL_PATH,
+                  "labels_path": MALAYALAM_LETTERS_LABELS_PATH, "report_prefix": "letters_ml_"},
+}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
 LETTERS_EPOCHS = 100
 LETTERS_BATCH_SIZE = 128
@@ -86,6 +115,11 @@ WORD_GAP_SECONDS = 1.0                    # hands out of view this long = end of
 # repeated). Shorter gaps are MediaPipe briefly losing the hand and are ignored,
 # otherwise a held letter would be added twice.
 RELEASE_SECONDS = 0.25
+# Hand still in view but RELAXED (no letter above SPELL_THRESHOLD) at least this
+# long = also "released", so a letter can be repeated without hiding the hand.
+# Longer than RELEASE_SECONDS: a short confidence dip while holding a letter
+# must not add it twice.
+RELAX_SECONDS = 0.4
 
 # ---------------------------------------------------------------- vocabulary
 IDLE_LABEL = "nothing"                    # "no sign" class, never shown
