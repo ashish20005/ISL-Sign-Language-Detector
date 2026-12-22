@@ -41,7 +41,13 @@ Keep the Ollama app running. If it isn't running (or you start with `--no-llm`),
 
 ### What you get when you clone or pull
 - **Included:** all the code, the tests, and the trained letter models in `models/` (`isl_letters.keras` for English letters A–Z and 1–9, `isl_letters_ml.keras` for Malayalam letters). Spell mode works right after pulling, with no training needed.
-- **Not included, on purpose:** the training data, the raw dataset images and the saved session recordings (`data/`, `raw/`, `data_letters*/`, `recordings/`). They are too big for GitHub or contain personal videos, so `.gitignore` leaves them out. To retrain, put the datasets back as described in [`raw/README.md`](raw/README.md).
+- **Included: the letter training data**, as hand landmarks (`data_letters/` English, `data_letters_ml/` Malayalam, about 14 MB). Training only uses these numbers, not the pictures, so anyone can retrain both letter models straight after cloning:
+  ```
+  .venv\Scripts\python src\train_letters.py                        # English letters
+  .venv\Scripts\python src\train_letters.py --language malayalam   # Malayalam letters
+  ```
+  When the images are not on the computer, `train_letters.py` uses the saved landmarks automatically (`--from-cache` forces it). Your own letter recordings from the Record page (`data_letters_own*/`) are committed too, so the whole team trains on them.
+- **Not included, on purpose:** the raw dataset images (`raw/`, 1.1 GB for the Malayalam letters alone), the word-sign recordings (`data/`) and the saved session recordings (`recordings/`). They are too big for GitHub or contain personal videos, so `.gitignore` leaves them out. To extract landmarks again from the pictures, put the datasets back as described in [`raw/README.md`](raw/README.md).
 - **Not trained yet:** the word-sign LSTM (`models/isl_lstm.keras`). Until the team records signs and runs `src/train.py`, Words mode runs in demo mode.
 - **Separate download:** the Gemma LLM is not in the repo. Each computer installs Ollama and runs `ollama pull gemma4:e4b` once (see above).
 
@@ -79,7 +85,7 @@ For `nothing`, rest your hands, scratch your head, move randomly, or step out of
 .venv\Scripts\python src\train_letters.py --images-dir C:\path\to\ISL\data --limit 50   # quick test
 .venv\Scripts\python src\train_letters.py --images-dir C:\path\to\ISL\data              # full run
 ```
-Output: `models/isl_letters.keras` plus `reports/letters_*`. Extracted landmarks are cached in `data_letters/` (not in git).
+Output: `models/isl_letters.keras` plus `reports/letters_*`. Extracted landmarks are cached in `data_letters/`, which is on GitHub: without the images, the same command trains from it.
 The website then offers **Spell mode**: hold a letter for about a second to add it, lower your hands for 1 s to end the word, and the spelled words appear as a subtitle at the bottom of the video. To repeat a letter, relax your hand for a moment (or press **Repeat letter**).
 
 **Letters that don't work for you (e.g. C, P, Q):** the image dataset shows only one person's hands. Record your own: on the **Record** page pick e.g. *Letter C* under "Letters", about 20 samples, and hold the letter still during each REC. Samples go to `data_letters_own/<letter>/` (not in git). Run `train_letters.py` again (fast: the dataset landmarks are cached); `reports/letters_metrics.md` then also shows the accuracy on your own recordings that were held back from training. The Spell-mode line "Model sees: ..." shows the top 3 letters live.

@@ -6,7 +6,7 @@ import pytest
 import config
 from src.train_letters import (augment_vector, augment_vectors, build_letters_model,
                                drop_empty_labels,
-                               list_images, load_own_letters, mirror_vector,
+                               list_images, load_cache, load_own_letters, mirror_vector,
                                parse_args, write_metrics)
 
 
@@ -30,6 +30,23 @@ def test_list_images_groups_by_folder_and_limits(tmp_path):
     found = list_images(tmp_path, limit=2)
     assert list(found) == ["A", "B"]                 # alphabetical = class id order
     assert [f.name for f in found["A"]] == ["0.jpg", "1.jpg"]
+
+
+def test_load_cache_reads_saved_landmarks_in_label_order(tmp_path):
+    for label, n, skipped in [("B", 2, 1), ("A", 3, 0), ("Nothing", 0, 5)]:
+        np.savez_compressed(tmp_path / f"{label}.npz",
+                            features=np.ones((n, config.NUM_FEATURES), np.float32),
+                            names=np.array([f"{i}.jpg" for i in range(n)]),
+                            skipped=skipped, source="x", num_images=n + skipped)
+    X, y, labels, names, skipped = load_cache(tmp_path)
+    assert labels == ["A", "B", "Nothing"]               # same order as the image folders
+    assert X.shape == (5, config.NUM_FEATURES) and list(y) == [0, 0, 0, 1, 1]
+    assert names[0] == "A/0.jpg" and skipped == 6
+
+
+def test_load_cache_errors_without_files(tmp_path):
+    with pytest.raises(ValueError):
+        load_cache(tmp_path)
 
 
 def test_list_images_errors_on_empty_folder(tmp_path):

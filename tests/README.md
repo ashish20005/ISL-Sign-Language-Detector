@@ -109,6 +109,8 @@ From the `isl-translator/` folder:
 | Function | What it checks | Tests |
 |---|---|---|
 | `test_list_images_groups_by_folder_and_limits` | Images are grouped by folder in alphabetical order, non-images are ignored, and `limit` is respected. | `list_images` |
+| `test_load_cache_reads_saved_landmarks_in_label_order` | Saved landmarks load in label order, with names and the skipped count; an empty label (Nothing) is fine. | `load_cache` |
+| `test_load_cache_errors_without_files` | No cache files raises `ValueError`. | `load_cache` |
 | `test_list_images_errors_on_empty_folder` | A folder with no images raises `ValueError`. | `list_images` |
 | `test_mirror_swaps_hands_and_negates_x` | Mirroring moves the left hand into the right slot and flips x. | `mirror_vector` |
 | `test_mirror_twice_gives_original` | Mirroring twice gives back the original vector. | `mirror_vector` |

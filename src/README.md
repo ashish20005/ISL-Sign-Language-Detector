@@ -142,7 +142,7 @@ Model: `LSTM(64, sequences) → LSTM(128) → Dense(64, relu) → Dropout(0.3) �
 ## `train_letters.py` (fingerspelling model: letters A–Z and digits 1–9 from images)
 This is a **second, separate model**. The LSTM above recognises *moving* signs from 30 frames. A letter is one hand *shape*, so this model looks at **one frame**, which is 126 numbers. The image dataset has one folder per label (`A/`, `B/`, … `9/`).
 
-1. **Extract:** each image is mirrored and passed through the same `LandmarkExtractor` as the webcam, using `static_image_mode=True`. Several worker processes run in parallel. The results are cached per label in `data_letters/<label>.npz`, so a stopped or repeated run skips labels that are already done (the cache is reused only if it came from the same folder and the same number of images). Images with no detected hand are skipped and counted.
+1. **Extract:** each image is mirrored and passed through the same `LandmarkExtractor` as the webcam, using `static_image_mode=True`. Several worker processes run in parallel. The results are cached per label in `data_letters/<label>.npz`, so a stopped or repeated run skips labels that are already done (the cache is reused only if it came from the same folder and the same number of images). Images with no detected hand are skipped and counted. **The caches are on GitHub** (the images are not): when the image folder is missing, or with `--from-cache`, `load_cache` reads them instead, so the models can be retrained right after cloning.
 2. **Train:** a stratified 70/15/15 split, then augmentation of the training vectors (mirror, scale, rotate, noise), then a dense network: `Dense(256) → Dropout → Dense(128) → Dropout → Dense(num_labels, softmax)`.
 
 Outputs: `models/isl_letters.keras`, `models/letters_labels.json`, `reports/letters_accuracy.png`, `letters_loss.png`, `letters_confusion_matrix.png` and `letters_metrics.md`.
@@ -154,6 +154,7 @@ Outputs: `models/isl_letters.keras`, `models/letters_labels.json`, `reports/lett
 | `image_to_features(path)` | Image → mirrored → 126 numbers; `None` if there's no hand. | path | (126,) float32 or None | worker processes |
 | `extract_label(label, files, cache_dir, pool)` | Extracts one label, or loads it from the cache if the source folder and image count match. | str, list, Path, Pool | `(features, names, skipped)` | `extract_all` |
 | `extract_all(images_dir, cache_dir, limit, workers)` | Stage 1 for every label, printing progress. | Path, Path, int, int | `(X (N,126), y, labels, names)` | `train_letters` |
+| `load_cache(cache_dir)` | Stage 1 without images: reads the saved `<label>.npz` landmarks, in the same label order as the image folders. | Path | `(X, y, labels, names, skipped)`; `ValueError` if there are none | `train_letters`, tests |
 | `mirror_vector(features)` | Mirrors a frame: negates x and swaps the left and right hand slots. | (126,) | (126,) | `augment_vector`, tests |
 | `augment_vector(features, rng)` | One changed copy: 50% mirrored, scale ±10%, rotation ±15° and noise. A missing hand stays zero. | (126,), Generator | (126,) | `augment_vectors`, tests |
 | `augment_vectors(X, y, copies, seed)` | Originals plus augmented copies, shuffled. **Training data only.** | arrays, int, int | `(X_aug, y_aug)` | `train_letters`, tests |
@@ -161,7 +162,7 @@ Outputs: `models/isl_letters.keras`, `models/letters_labels.json`, `reports/lett
 | `load_own_letters(own_dir, labels)` | Loads your own letter recordings (Record page, `data_letters_own/<letter>/<n>.npy`) as single-frame vectors (frames without a hand dropped). Whole recordings go to one part: with 5+ files, every 5th → test, the one before → val, the rest → train. | Path, label list | dict `{"train"/"val"/"test": (X, y, names)}` | `train_letters`, tests |
 | `build_letters_model(num_classes, num_features)` | Creates and compiles the dense network. | int, int | Keras model: (batch, 126) → (batch, num_classes) | `train_letters`, tests |
 | `write_metrics(path, labels, y_true, y_pred, skipped, total_images, own, language)` | Writes `letters_metrics.md` (`letters_ml_metrics.md` for Malayalam; `language` sets the title) with accuracy and per-letter precision, recall and F1, plus (if `own` is given) the accuracy on your own held-out recordings per letter. | see docstring | accuracy (float) | `train_letters` |
-| `parse_args(argv)` | `--images-dir`, `--cache-dir`, `--own-dir`, `--models-dir`, `--reports-dir`, `--limit`, `--workers`, `--epochs`, `--batch-size`, `--augment`, `--extract-only`. | list or None | Namespace | `__main__` |
+| `parse_args(argv)` | `--images-dir`, `--cache-dir`, `--own-dir`, `--models-dir`, `--reports-dir`, `--limit`, `--workers`, `--epochs`, `--batch-size`, `--augment`, `--from-cache`, `--extract-only`. | list or None | Namespace | `__main__` |
 | `train_letters(args)` | `--language` (`config.LETTER_LANGUAGES`) picks the default folders and model/report names. Extract → drop labels with no hand → split → add own recordings (train ×`OWN_LETTERS_REPEAT`, val, test) → augment → fit → save → test (dataset and own recordings). | Namespace | test accuracy, or None with `--extract-only` | `__main__` |
 
 ---

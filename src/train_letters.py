@@ -198,6 +198,37 @@ def extract_all(images_dir, cache_dir, limit=None, workers=8):
     return np.concatenate(X_parts), np.concatenate(y_parts), labels, names
 
 
+def load_cache(cache_dir):
+    """
+    Stage 1 without the images: read the landmarks saved by an earlier
+    extraction (the <label>.npz files). The caches are small and on GitHub,
+    so anyone can retrain without downloading the image datasets.
+
+    Args:
+        cache_dir: folder with the <label>.npz cache files.
+    Returns:
+        (X, y, labels, names, skipped) like extract_all, plus the number of
+        images that had no hand when the cache was made.
+    Raises:
+        ValueError if the folder has no cache files.
+    """
+    files = sorted(Path(cache_dir).glob("*.npz"))
+    if not files:
+        raise ValueError(f"No landmark cache (.npz files) in {cache_dir}")
+    labels, X_parts, y_parts, names, skipped = [], [], [], [], 0
+    for class_id, path in enumerate(files):
+        with np.load(path) as cached:
+            feats = cached["features"].reshape(-1, config.NUM_FEATURES).astype(np.float32)
+            kept = [str(n) for n in cached["names"]]
+            skipped += int(cached["skipped"])
+        labels.append(path.stem)
+        X_parts.append(feats)
+        y_parts.append(np.full(len(feats), class_id, dtype=np.int64))
+        names += [f"{path.stem}/{n}" for n in kept]
+        print(f"  {path.stem:4s} {len(feats):5d} with hands (from the cache)", flush=True)
+    return np.concatenate(X_parts), np.concatenate(y_parts), labels, names, skipped
+
+
 # ======================================================================
 # Stage 2: training
 # ======================================================================
@@ -442,6 +473,9 @@ def parse_args(argv=None):
     p.add_argument("--epochs", type=int, default=config.LETTERS_EPOCHS)
     p.add_argument("--batch-size", type=int, default=config.LETTERS_BATCH_SIZE)
     p.add_argument("--augment", type=int, default=config.LETTERS_AUGMENT_COPIES)
+    p.add_argument("--from-cache", action="store_true",
+                   help="train from the saved landmarks only (no images needed); "
+                        "used automatically when the image folder is missing")
     p.add_argument("--extract-only", action="store_true",
                    help="only build the landmark cache, don't train")
     args = p.parse_args(argv)
@@ -467,12 +501,19 @@ def train_letters(args):
     if config.USE_POSE:
         # mirror_vector() and the live Spell mode expect hands only (126 numbers)
         raise SystemExit("train_letters.py needs config.USE_POSE = False (hands only).")
-    print(f"[{args.language}] Extracting hand landmarks from {args.images_dir} "
-          f"with {args.workers} workers...")
-    X, y, labels, names = extract_all(args.images_dir, args.cache_dir,
-                                      args.limit, args.workers)
-    total_images = sum(len(v) for v in list_images(args.images_dir, args.limit).values())
-    skipped = total_images - len(y)
+    if args.from_cache or not Path(args.images_dir).is_dir():
+        # No images on this computer (they are not on GitHub): use the saved landmarks
+        print(f"[{args.language}] Loading the saved landmarks from {args.cache_dir} "
+              f"(images not used)...")
+        X, y, labels, names, skipped = load_cache(args.cache_dir)
+        total_images = len(y) + skipped
+    else:
+        print(f"[{args.language}] Extracting hand landmarks from {args.images_dir} "
+              f"with {args.workers} workers...")
+        X, y, labels, names = extract_all(args.images_dir, args.cache_dir,
+                                          args.limit, args.workers)
+        total_images = sum(len(v) for v in list_images(args.images_dir, args.limit).values())
+        skipped = total_images - len(y)
     print(f"{len(y)} usable images, {skipped} skipped (no hand), {len(labels)} labels")
     if args.extract_only:
         return None

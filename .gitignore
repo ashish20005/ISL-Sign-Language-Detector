@@ -9,10 +9,10 @@ data/*
 !data/README.md
 raw/*
 !raw/README.md
-data_letters/
-data_letters_own/
-data_letters_ml/
-data_letters_own_ml/
+# The letter-training landmarks ARE committed (data_letters/, data_letters_ml/ and
+# the own letter recordings data_letters_own*/): they are small (~14 MB, only hand
+# landmark numbers, no pictures), and with them anyone can retrain the letter
+# models without the 1.1 GB of images (train_letters.py uses them when raw/ is empty).
 # Session recordings from the website (personal videos) — keep only the README
 recordings/*
 !recordings/README.md

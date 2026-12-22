@@ -34,7 +34,9 @@ Python only, fully offline, normal webcam, CPU only, target >= 15 FPS.
   in the same step as any code change; recheck all READMEs at the end of each phase.
 - Readers are students explaining the code in a viva: simple, commented code.
 - Webcam steps are run by the user; ask them for the output.
-- Commit after each working phase. Never commit `data/` or `raw/`.
+- Commit after each working phase. Never commit `data/` or `raw/`. The letter landmark caches
+  (`data_letters/`, `data_letters_ml/`) and own letter recordings (`data_letters_own*/`) ARE committed
+  (user's request 2026-12-22, ~14 MB); train_letters.py trains from them when raw/ is missing (`load_cache`, --from-cache).
 
 - Inference: use `model.predict_on_batch(x)` (~1-4 ms). Calling `model(x)` directly is
   ~200-400 ms with Keras 3 + TF 2.18 on this CPU.
@@ -74,7 +76,7 @@ Not in app.py (desktop) yet.
 C/P/Q not recognised live (user report 2026-12-21). Checked offline: NOT handedness (training already mirrors),
 model robust to +-30 deg tilt; dataset = ONE signer/background, P and Q are overlapping two-hand signs (Q: MediaPipe
 finds 1 hand max; E's one hand alone = C). "Try each hand alone" fallback rejected: 35% confident-wrong.
-Fix: Record page can record letters ("letter:C" -> data_letters_own/C/<n>.npy, gitignored); train_letters.py
+Fix: Record page can record letters ("letter:C" -> data_letters_own/C/<n>.npy, committed); train_letters.py
 --own-dir adds them (whole files split train/val/test, train x OWN_LETTERS_REPEAT) and reports own-test accuracy.
 Spell mode shows a debug line (letter_debug: top 3 + hand slots).
 Named translations: Start Camera/Start Translation -> name dialog -> session/start {name} (clean_name;
