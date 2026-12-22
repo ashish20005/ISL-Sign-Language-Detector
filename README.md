@@ -39,6 +39,12 @@ ollama pull gemma4:e4b
 ```
 Keep the Ollama app running. If it isn't running (or you start with `--no-llm`), the translator simply shows the raw words. To try another model, change `LLM_MODEL` in `config.py`.
 
+### What you get when you clone or pull
+- **Included:** all the code, the tests, and the trained letter models in `models/` (`isl_letters.keras` for English letters A–Z and 1–9, `isl_letters_ml.keras` for Malayalam letters). Spell mode works right after pulling, with no training needed.
+- **Not included, on purpose:** the training data, the raw dataset images and the saved session recordings (`data/`, `raw/`, `data_letters*/`, `recordings/`). They are too big for GitHub or contain personal videos, so `.gitignore` leaves them out. To retrain, put the datasets back as described in [`raw/README.md`](raw/README.md).
+- **Not trained yet:** the word-sign LSTM (`models/isl_lstm.keras`). Until the team records signs and runs `src/train.py`, Words mode runs in demo mode.
+- **Separate download:** the Gemma LLM is not in the repo. Each computer installs Ollama and runs `ollama pull gemma4:e4b` once (see above).
+
 ## Step-by-step workflow
 Run these from this folder.
 
